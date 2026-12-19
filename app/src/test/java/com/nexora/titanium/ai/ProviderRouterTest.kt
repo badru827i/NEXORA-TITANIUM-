@@ -68,14 +68,14 @@ class ProviderRouterTest {
     }
 
     @Test
-    fun doesNotFailOverWhenAuthorizationIsInvalid() = runBlocking {
-        val router = ProviderRouter(
-            listOf(
-                FakeAdapter(AIProvider.OPENAI) { _, _ -> throw ProviderAuthorizationException() }
-            )
-        )
+    fun doesNotFailOverWhenAuthorizationIsInvalid() {
         assertThrows(ProviderAuthorizationException::class.java) {
             runBlocking {
+                val router = ProviderRouter(
+                    listOf(
+                        FakeAdapter(AIProvider.OPENAI) { _, _ -> throw ProviderAuthorizationException() }
+                    )
+                )
                 router.execute(
                     ProviderRequest("hello", "project"),
                     listOf(account("a", AIProvider.OPENAI), account("b", AIProvider.OPENAI))
