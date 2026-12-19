@@ -14,6 +14,8 @@ import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
@@ -44,6 +46,13 @@ fun NexoraApp() {
     var selectedModel by remember { mutableStateOf("Auto Router") }
     var prompt by remember { mutableStateOf("") }
     var showAccounts by remember { mutableStateOf(false) }
+    var showTerminal by remember { mutableStateOf(false) }
+    var showMcp by remember { mutableStateOf(false) }
+    var mcpName by remember { mutableStateOf("") }
+    var mcpUrl by remember { mutableStateOf("") }
+    var mcpSaved by remember { mutableStateOf(false) }
+    var terminalInput by remember { mutableStateOf("") }
+    var terminalOutput by remember { mutableStateOf("NEXORA local utility terminal\\nType help to see supported commands.") }
     val context = LocalContext.current
     val memoryStore = remember(context) { WorkMemoryStore(context.applicationContext) }
     val projectId = "default-project"
@@ -67,6 +76,8 @@ fun NexoraApp() {
                         }
                     },
                     actions = {
+                        IconButton(onClick = { showTerminal = true }) { Icon(Icons.Default.Terminal, contentDescription = "Terminal") }
+                        IconButton(onClick = { showMcp = true }) { Icon(Icons.Default.Extension, contentDescription = "Custom MCP") }
                         IconButton(onClick = { showAccounts = true }) {
                             Icon(Icons.Default.Settings, contentDescription = "Accounts")
                         }
@@ -180,7 +191,66 @@ fun NexoraApp() {
             }
         }
 
-        if (showAccounts) {
+
+        if (showTerminal) {
+            AlertDialog(
+                onDismissRequest = { showTerminal = false },
+                title = { Text("NEXORA Terminal") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Restricted local utility terminal", color = Violet, fontSize = 12.sp)
+                        Surface(color = Ink, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                            Text(terminalOutput, Modifier.padding(12.dp), color = Color(0xFF9FE8C3), fontSize = 12.sp)
+                        }
+                        OutlinedTextField(value = terminalInput, onValueChange = { terminalInput = it }, label = { Text("Command") }, singleLine = true)
+                        Button(onClick = {
+                            val command = terminalInput.trim()
+                            val result = when (command) {
+                                "help" -> "Supported: help, pwd, ls, date, whoami, clear"
+                                "pwd" -> context.filesDir.absolutePath
+                                "ls" -> context.filesDir.list()?.joinToString("\\n") ?: "(empty)"
+                                "date" -> java.time.LocalDateTime.now().toString()
+                                "whoami" -> "Android app sandbox (UID ${android.os.Process.myUid()})"
+                                "clear" -> ""
+                                else -> "Command not allowed. Utility commands only."
+                            }
+                            terminalOutput = if (command == "clear") "" else "$ $command\\n$result"
+                            terminalInput = ""
+                        }, modifier = Modifier.fillMaxWidth()) { Text("Run") }
+                        Text("Arbitrary shell execution and device-wide access are disabled for safety.", color = Muted, fontSize = 11.sp)
+                    }
+                },
+                confirmButton = { TextButton(onClick = { showTerminal = false }) { Text("Close") } },
+                containerColor = Panel
+            )
+        }
+
+        if (showMcp) {
+            AlertDialog(
+                onDismissRequest = { showMcp = false },
+                title = { Text("Custom MCP Server") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Save a custom MCP endpoint. Live connection and tool discovery are not implemented yet.", color = Muted, fontSize = 12.sp)
+                        OutlinedTextField(value = mcpName, onValueChange = { mcpName = it }, label = { Text("Server name") }, singleLine = true)
+                        OutlinedTextField(value = mcpUrl, onValueChange = { mcpUrl = it }, label = { Text("MCP endpoint URL") }, singleLine = true)
+                        Text(if (mcpSaved) "Configuration saved on this device" else "No custom server saved", color = if (mcpSaved) Color(0xFF55D6A3) else Muted, fontSize = 11.sp)
+                        Button(onClick = {
+                            if (mcpName.isNotBlank() && (mcpUrl.startsWith("https://") || mcpUrl.startsWith("http://"))) {
+                                context.getSharedPreferences("nexora_mcp", android.content.Context.MODE_PRIVATE).edit()
+                                    .putString("server_name", mcpName.trim())
+                                    .putString("server_url", mcpUrl.trim()).apply()
+                                mcpSaved = true
+                            }
+                        }, modifier = Modifier.fillMaxWidth()) { Text("Save MCP Configuration") }
+                        Text("Only add servers you trust. Do not put access tokens in the URL.", color = Muted, fontSize = 11.sp)
+                    }
+                },
+                confirmButton = { TextButton(onClick = { showMcp = false }) { Text("Close") } },
+                containerColor = Panel
+            )
+        }
+\n        if (showAccounts) {
             AlertDialog(
                 onDismissRequest = { showAccounts = false },
                 title = { Text("Connected AI accounts") },
