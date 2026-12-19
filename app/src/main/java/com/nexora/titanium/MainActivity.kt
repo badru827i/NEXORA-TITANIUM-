@@ -1,6 +1,10 @@
 package com.nexora.titanium
 
 import android.os.Bundle
+import android.app.Activity
+import com.nexora.titanium.auth.AuthRepository
+import com.nexora.titanium.auth.GoogleAuthManager
+import kotlinx.coroutines.launch
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -56,6 +60,12 @@ fun NexoraApp() {
     var terminalInput by remember { mutableStateOf("") }
     var terminalOutput by remember { mutableStateOf("NEXORA local utility terminal\\nType help to see supported commands.") }
     val context = LocalContext.current
+    val googleAuthManager = remember(context) { GoogleAuthManager(context) }
+    val authRepository = remember(context) { AuthRepository(context) }
+    var googleEmail by remember { mutableStateOf(authRepository.getEmail()) }
+    var googleAuthMessage by remember { mutableStateOf("Google sign-in is not configured yet.") }
+    var googleBusy by remember { mutableStateOf(false) }
+    val coroutineScope = rememberCoroutineScope()
     val memoryStore = remember(context) { WorkMemoryStore(context.applicationContext) }
     val projectId = "default-project"
     val messages = remember(memoryStore) { mutableStateListOf<ChatMessage>().apply { addAll(memoryStore.loadMessages(projectId)) } }
@@ -252,14 +262,64 @@ fun NexoraApp() {
                 containerColor = Panel
             )
         }
-\n        if (showAccounts) {
+
+        if (showAccounts) {
             AlertDialog(
                 onDismissRequest = { showAccounts = false },
                 title = { Text("Connected AI accounts") },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text("Google sign-in", color = Violet, fontWeight = FontWeight.Bold)
-                        Text("Google OAuth Client ID is used for signing into NEXORA. It does not grant access to ChatGPT or Claude.", color = Muted, fontSize = 12.sp)
+                        Text(
+                            googleEmail?.let { "Signed in as $it" } ?: "Not signed in",
+                            color = if (googleEmail != null) Color(0xFF55D6A3) else Muted,
+                            fontSize = 13.sp
+                        )
+                        Text(googleAuthMessage, color = Muted, fontSize = 11.sp)
+                        Button(
+                            onClick = {
+                                val host = context as? Activity
+                                if (host == null) {
+                                    googleAuthMessage = "Unable to open Google sign-in from this screen."
+                                } else {
+                                    coroutineScope.launch {
+                                        googleBusy = true
+                                        try {
+                                            val session = googleAuthManager.signIn(host)
+                                            authRepository.saveProfile(session)
+                                            googleEmail = session.email
+                                            googleAuthMessage = "Google ID token received. Server-side token verification is still required."
+                                        } catch (error: Exception) {
+                                            googleAuthMessage = error.message ?: "Google sign-in was cancelled or failed."
+                                        } finally {
+                                            googleBusy = false
+                                        }
+                                    }
+                                }
+                            },
+                            enabled = !googleBusy,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(if (googleBusy) "Connecting…" else if (googleEmail == null) "Continue with Google" else "Use another Google account")
+                        }
+                        if (googleEmail != null) {
+                            OutlinedButton(
+                                onClick = {
+                                    coroutineScope.launch {
+                                        try {
+                                            googleAuthManager.signOut()
+                                            authRepository.clearProfile()
+                                            googleEmail = null
+                                            googleAuthMessage = "Signed out."
+                                        } catch (error: Exception) {
+                                            googleAuthMessage = error.message ?: "Sign-out failed."
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text("Sign out from Google") }
+                        }
+                        Text("Google login is separate from ChatGPT, Claude and Gemini provider access.", color = Muted, fontSize = 12.sp)
                         listOf("OpenAI / ChatGPT", "Anthropic / Claude", "Google / Gemini").forEach {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(it, Modifier.weight(1f))
