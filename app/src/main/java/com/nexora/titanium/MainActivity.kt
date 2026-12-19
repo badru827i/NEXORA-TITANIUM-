@@ -295,18 +295,28 @@ fun NexoraApp() {
                             onClick = {
                                 val host = context.findActivity()
                                 if (host == null) {
-                                    googleAuthMessage = "Unable to open Google sign-in from this screen."
+                                    googleAuthMessage = "ERROR: Activity context is unavailable. Reopen Settings and try again."
+                                    Log.e("NEXORA_AUTH", "Google sign-in click received but no Activity was found.")
                                 } else {
+                                    // Update Compose state immediately so the tap is visibly acknowledged.
+                                    googleBusy = true
+                                    googleAuthMessage = "Opening Google account picker…"
+                                    Log.i("NEXORA_AUTH", "Google sign-in button tapped; launching Credential Manager.")
                                     coroutineScope.launch {
-                                        googleBusy = true
                                         try {
                                             val session = googleAuthManager.signIn(host)
                                             authRepository.saveProfile(session)
                                             googleEmail = session.email
-                                            googleAuthMessage = "Google ID token received. Server-side token verification is still required."
+                                            googleAuthMessage = "Google account selected. ID token received; trusted server verification is still required."
+                                            Log.i("NEXORA_AUTH", "Google ID token received for ${session.email}.")
+                                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                            googleAuthMessage = "Google sign-in was cancelled."
+                                            Log.i("NEXORA_AUTH", "Google sign-in cancelled by user.")
+                                            throw cancelled
                                         } catch (error: Exception) {
                                             Log.e("NEXORA_AUTH", "Google sign-in failed", error)
-                                            googleAuthMessage = "${error.javaClass.simpleName}: ${error.message ?: "Google sign-in failed. Check Google Play services and OAuth setup."}"
+                                            val detail = error.message?.takeIf { it.isNotBlank() } ?: "No error message was supplied."
+                                            googleAuthMessage = "LOGIN FAILED — ${error.javaClass.simpleName}: $detail"
                                         } finally {
                                             googleBusy = false
                                         }
