@@ -2,8 +2,7 @@ package com.nexora.titanium.terminal
 
 /**
  * Validation layer for the in-app utility terminal.
- * This intentionally does not invoke /system/bin/sh or execute arbitrary commands.
- * A future project shell must use an explicit sandbox and per-command permissions.
+ * This intentionally does not invoke a shell or execute arbitrary commands.
  */
 object TerminalCommandPolicy {
     private val allowedCommands = setOf("help", "pwd", "ls", "date", "whoami", "clear")
@@ -14,7 +13,7 @@ object TerminalCommandPolicy {
         val trimmed = input.trim()
         require(trimmed.isNotEmpty()) { "Enter a command." }
         require(trimmed.length <= 256) { "Command is too long." }
-        require(trimmed.none { it in charArrayOf(';', '|', '&', '`', '$', '>', '<', '\n', '\r') }) {
+        require(trimmed.none { it == ';' || it == '|' || it == '&' || it == '`' || it == '$' || it == '>' || it == '<' || it == '\n' || it == '\r' }) {
             "Shell operators and command chaining are not allowed."
         }
         val parts = trimmed.split(Regex("\\s+"))
