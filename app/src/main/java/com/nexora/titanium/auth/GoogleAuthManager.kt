@@ -3,7 +3,9 @@ package com.nexora.titanium.auth
 import android.content.Context
 import androidx.credentials.CredentialManager
 import androidx.credentials.GetCredentialRequest
+import androidx.credentials.exceptions.NoCredentialException
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 
 class GoogleAuthManager(context: Context) {
@@ -13,31 +15,47 @@ class GoogleAuthManager(context: Context) {
     suspend fun signIn(context: Context): UserSession {
         val clientId = appContext.getString(
             com.nexora.titanium.R.string.google_server_client_id
-        )
+        ).trim()
+
         require(
             clientId.isNotBlank() &&
                 !clientId.startsWith("YOUR_") &&
                 clientId.endsWith(".apps.googleusercontent.com")
         ) {
-            "Add your Google Web Client ID in res/values/strings.xml first."
+            "Google Web Client ID is missing or malformed in res/values/strings.xml."
         }
 
-        val googleOption = GetGoogleIdOption.Builder()
+        // First try the normal account/authorized-account chooser.
+        val accountOption = GetGoogleIdOption.Builder()
             .setFilterByAuthorizedAccounts(false)
             .setServerClientId(clientId)
             .setAutoSelectEnabled(false)
             .build()
 
-        val request = GetCredentialRequest.Builder()
-            .addCredentialOption(googleOption)
+        val accountRequest = GetCredentialRequest.Builder()
+            .addCredentialOption(accountOption)
             .build()
 
-        val result = credentialManager.getCredential(
-            context = context,
-            request = request
-        )
-        val credential = GoogleIdTokenCredential.createFrom(result.credential.data)
+        val result = try {
+            credentialManager.getCredential(
+                context = context,
+                request = accountRequest
+            )
+        } catch (noCredential: NoCredentialException) {
+            // Google recommends this explicit button flow when the first
+            // credential request cannot find an eligible credential.
+            val signInOption = GetSignInWithGoogleOption.Builder(clientId).build()
+            val signInRequest = GetCredentialRequest.Builder()
+                .addCredentialOption(signInOption)
+                .build()
 
+            credentialManager.getCredential(
+                context = context,
+                request = signInRequest
+            )
+        }
+
+        val credential = GoogleIdTokenCredential.createFrom(result.credential.data)
         return UserSession(
             displayName = credential.displayName,
             email = credential.id,
