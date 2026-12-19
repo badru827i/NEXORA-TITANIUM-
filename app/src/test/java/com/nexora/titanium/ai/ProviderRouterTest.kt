@@ -47,6 +47,67 @@ class ProviderRouterTest {
     }
 
     @Test
+    fun freeTierAccountIsSelectedBeforePaidAccount() = runBlocking {
+        val router = ProviderRouter(
+            listOf(FakeAdapter(AIProvider.GEMINI) { account, _ -> ProviderResponse(account.id) })
+        )
+        val result = router.execute(
+            ProviderRequest("hello", "project"),
+            listOf(account("paid", AIProvider.GEMINI, 1), account("free", AIProvider.GEMINI, 99)),
+            usage = mapOf(
+                "paid" to ProviderUsageSnapshot(planTier = ProviderPlanTier.PAID),
+                "free" to ProviderUsageSnapshot(
+                    planTier = ProviderPlanTier.FREE,
+                    availability = ProviderAvailability.AVAILABLE
+                )
+            )
+        )
+        assertEquals("free", result.accountId)
+    }
+
+    @Test
+    fun explicitProviderPreferenceOverridesFreeTierRanking() = runBlocking {
+        val router = ProviderRouter(
+            listOf(
+                FakeAdapter(AIProvider.OPENAI) { account, _ -> ProviderResponse(account.id) },
+                FakeAdapter(AIProvider.GEMINI) { account, _ -> ProviderResponse(account.id) }
+            )
+        )
+        val result = router.execute(
+            ProviderRequest("hello", "project"),
+            listOf(account("free-gemini", AIProvider.GEMINI), account("paid-openai", AIProvider.OPENAI)),
+            preferredProvider = AIProvider.OPENAI,
+            usage = mapOf(
+                "free-gemini" to ProviderUsageSnapshot(planTier = ProviderPlanTier.FREE),
+                "paid-openai" to ProviderUsageSnapshot(planTier = ProviderPlanTier.PAID)
+            )
+        )
+        assertEquals("paid-openai", result.accountId)
+    }
+
+    @Test
+    fun rateLimitedFreeAccountIsSkippedAndPaidFallbackCanRun() = runBlocking {
+        val router = ProviderRouter(
+            listOf(FakeAdapter(AIProvider.GEMINI) { account, _ -> ProviderResponse(account.id) })
+        )
+        val result = router.execute(
+            ProviderRequest("hello", "project"),
+            listOf(account("free", AIProvider.GEMINI), account("paid", AIProvider.GEMINI)),
+            usage = mapOf(
+                "free" to ProviderUsageSnapshot(
+                    planTier = ProviderPlanTier.FREE,
+                    availability = ProviderAvailability.RATE_LIMITED
+                ),
+                "paid" to ProviderUsageSnapshot(
+                    planTier = ProviderPlanTier.PAID,
+                    availability = ProviderAvailability.AVAILABLE
+                )
+            )
+        )
+        assertEquals("paid", result.accountId)
+    }
+
+    @Test
     fun failsOverOnRateLimitToAnotherAuthorizedAccount() = runBlocking {
         val router = ProviderRouter(
             listOf(
@@ -98,5 +159,17 @@ class ProviderRouterTest {
             )
         )
         assertEquals("ready", result.accountId)
+    }
+
+    @Test
+    fun failsClearlyWhenNoAdapterOrEligibleAccountExists() {
+        assertThrows(IllegalStateException::class.java) {
+            runBlocking {
+                ProviderRouter(emptyList()).execute(
+                    ProviderRequest("hello", "project"),
+                    listOf(account("not-supported", AIProvider.OPENAI))
+                )
+            }
+        }
     }
 }
