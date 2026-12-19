@@ -10,6 +10,7 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -18,13 +19,101 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: |
+            platform-tools
+            platforms;android-35
+            build-tools;35.0.0
+      - name: Validate Gradle Wrapper
+        uses: gradle/actions/wrapper-validation@v4
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
+      - name: Verify Gradle Wrapper
+        run: ./gradlew --version
+      - name: Restore debug keystore
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: nexora-titanium-debug-keystore-${{ runner.os }}-v1
+      - name: Create debug keystore if missing
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.android"
+          if [ ! -s "$HOME/.android/debug.keystore" ]; then
+            keytool -genkeypair -noprompt \
+              -keystore "$HOME/.android/debug.keystore" \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -dname "CN=Android Debug,O=Android,C=US" \
+              -keyalg RSA -keysize 2048 -validity 10000
+          fi
+          test -s "$HOME/.android/debug.keystore"
+      - name: Validate Google Sign-In configuration
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import re
+          import xml.etree.ElementTree as ET
+
+          resources = ET.parse("app/src/main/res/values/strings.xml").getroot()
+          client_id = resources.findtext("string[@name='google_server_client_id']")
+          if not client_id or not re.fullmatch(r"[0-9]+-[A-Za-z0-9_-]+\.apps\.googleusercontent\.com", client_id):
+              raise SystemExit("Google Web OAuth client ID is missing or malformed.")
+
+          gradle = open("app/build.gradle.kts", encoding="utf-8").read()
+          if not re.search(r'applicationId\s*=\s*"com\.nexora\.titanium"', gradle):
+              raise SystemExit("Unexpected or missing Android application ID.")
+
+          auth = open("app/src/main/java/com/nexora/titanium/auth/GoogleAuthManager.kt", encoding="utf-8").read()
+          if "R.string.google_server_client_id" not in auth or ".setServerClientId(clientId)" not in auth:
+              raise SystemExit("Google Sign-In does not reference the configured Web client ID.")
+          print(f"Google Sign-In config validated for {client_id} and com.nexora.titanium.")
+          PY
       - name: Build debug APK
-        run: gradle assembleDebug
+        run: ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --console=plain
+      - name: Verify debug APK signing fingerprint
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          KEYSTORE="$HOME/.android/debug.keystore"
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [ -z "$SDK_ROOT" ]; then
+            echo "::error::Android SDK path is not configured."
+            exit 1
+          fi
+          APKSIGNER="$SDK_ROOT/build-tools/35.0.0/apksigner"
+          AAPT="$SDK_ROOT/build-tools/35.0.0/aapt"
+          test -s "$APK"
+          test -s "$KEYSTORE"
+          test -x "$APKSIGNER"
+          test -x "$AAPT"
+          APK_PACKAGE="$("$AAPT" dump badging "$APK" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")"
+          if [ "$APK_PACKAGE" != "com.nexora.titanium" ]; then
+            echo "::error::Unexpected APK package ID: $APK_PACKAGE"
+            exit 1
+          fi
+          "$APKSIGNER" verify --print-certs "$APK" | tee apk-certificate.txt
+          keytool -list -v -keystore "$KEYSTORE" -storepass android \
+            -alias androiddebugkey > keystore-certificate.txt
+          APK_SHA1="$(sed -n 's/.*certificate SHA-1 digest: //p' apk-certificate.txt | head -n 1 | tr -d ':' | tr '[:lower:]' '[:upper:]')"
+          KEY_SHA1="$(sed -n 's/^[[:space:]]*SHA1: //p' keystore-certificate.txt | head -n 1 | tr -d ':' | tr '[:lower:]' '[:upper:]')"
+          if [ -z "$APK_SHA1" ] || [ "$APK_SHA1" != "$KEY_SHA1" ]; then
+            echo "::error::APK SHA-1 does not match the debug keystore."
+            exit 1
+          fi
+          echo "Verified debug signing SHA-1: $APK_SHA1"
+          echo "Verified APK application ID: com.nexora.titanium"
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: nexora-titanium-debug
-          path: app/build/outputs/apk/debug/*.apk
+          path: |
+            app/build/outputs/apk/debug/*.apk
+            apk-certificate.txt
+            keystore-certificate.txt
           if-no-files-found: error

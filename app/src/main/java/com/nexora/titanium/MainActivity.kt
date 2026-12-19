@@ -3,7 +3,10 @@ package com.nexora.titanium
 import android.os.Bundle
 import android.app.Activity
 import com.nexora.titanium.auth.AuthRepository
+import com.nexora.titanium.auth.GoogleAuthState
 import com.nexora.titanium.auth.GoogleAuthManager
+import com.nexora.titanium.auth.GoogleSignInResult
+import com.nexora.titanium.auth.toAuthState
 import kotlinx.coroutines.launch
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -62,9 +65,8 @@ fun NexoraApp() {
     val context = LocalContext.current
     val googleAuthManager = remember(context) { GoogleAuthManager(context) }
     val authRepository = remember(context) { AuthRepository(context) }
-    var googleEmail by remember { mutableStateOf(authRepository.getEmail()) }
-    var googleAuthMessage by remember { mutableStateOf("Google sign-in is not configured yet.") }
-    var googleBusy by remember { mutableStateOf(false) }
+    var rememberedGoogleEmail by remember(context) { mutableStateOf(authRepository.getEmail()) }
+    var googleAuthState by remember(context) { mutableStateOf<GoogleAuthState>(GoogleAuthState.SignedOut) }
     val coroutineScope = rememberCoroutineScope()
     val memoryStore = remember(context) { WorkMemoryStore(context.applicationContext) }
     val projectId = "default-project"
@@ -270,49 +272,78 @@ fun NexoraApp() {
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text("Google sign-in", color = Violet, fontWeight = FontWeight.Bold)
+                        val statusText = when (val state = googleAuthState) {
+                            GoogleAuthState.SignedOut -> rememberedGoogleEmail?.let {
+                                "Signed out. Last Google account: $it"
+                            } ?: "Not signed in"
+                            GoogleAuthState.SigningIn -> "Signing in with Google…"
+                            is GoogleAuthState.SignedIn -> "Signed in as ${state.email}"
+                            is GoogleAuthState.Failed -> state.message
+                        }
                         Text(
-                            googleEmail?.let { "Signed in as $it" } ?: "Not signed in",
-                            color = if (googleEmail != null) Color(0xFF55D6A3) else Muted,
+                            statusText,
+                            color = when (googleAuthState) {
+                                is GoogleAuthState.SignedIn -> Color(0xFF55D6A3)
+                                is GoogleAuthState.Failed -> MaterialTheme.colorScheme.error
+                                else -> Muted
+                            },
                             fontSize = 13.sp
                         )
-                        Text(googleAuthMessage, color = Muted, fontSize = 11.sp)
+                        if (
+                            rememberedGoogleEmail != null &&
+                            (googleAuthState is GoogleAuthState.SignedIn ||
+                                googleAuthState is GoogleAuthState.Failed)
+                        ) {
+                            Text(
+                                "Google identity received; server-side ID token verification is still required.",
+                                color = Muted,
+                                fontSize = 11.sp
+                            )
+                        }
                         Button(
                             onClick = {
                                 val host = context as? Activity
                                 if (host == null) {
-                                    googleAuthMessage = "Unable to open Google sign-in from this screen."
+                                    googleAuthState = GoogleAuthState.Failed(
+                                        "Unable to open Google sign-in from this screen."
+                                    )
                                 } else {
                                     coroutineScope.launch {
-                                        googleBusy = true
-                                        try {
-                                            val session = googleAuthManager.signIn(host)
-                                            authRepository.saveProfile(session)
-                                            googleEmail = session.email
-                                            googleAuthMessage = "Google ID token received. Server-side token verification is still required."
-                                        } catch (error: Exception) {
-                                            googleAuthMessage = error.message ?: "Google sign-in was cancelled or failed."
-                                        } finally {
-                                            googleBusy = false
+                                        val previousState = googleAuthState
+                                        googleAuthState = GoogleAuthState.SigningIn
+                                        val result = googleAuthManager.signIn(host)
+                                        if (result is GoogleSignInResult.Success) {
+                                            authRepository.saveProfile(result.session)
+                                            rememberedGoogleEmail = result.session.email
                                         }
+                                        googleAuthState = result.toAuthState(previousState)
                                     }
                                 }
                             },
-                            enabled = !googleBusy,
+                            enabled = googleAuthState != GoogleAuthState.SigningIn,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(if (googleBusy) "Connecting…" else if (googleEmail == null) "Continue with Google" else "Use another Google account")
+                            Text(
+                                if (googleAuthState == GoogleAuthState.SigningIn) "Connecting…"
+                                else if (googleAuthState is GoogleAuthState.SignedIn) "Use another Google account"
+                                else "Continue with Google"
+                            )
                         }
-                        if (googleEmail != null) {
+                        if (googleAuthState is GoogleAuthState.SignedIn) {
                             OutlinedButton(
                                 onClick = {
                                     coroutineScope.launch {
                                         try {
                                             googleAuthManager.signOut()
                                             authRepository.clearProfile()
-                                            googleEmail = null
-                                            googleAuthMessage = "Signed out."
-                                        } catch (error: Exception) {
-                                            googleAuthMessage = error.message ?: "Sign-out failed."
+                                            rememberedGoogleEmail = null
+                                            googleAuthState = GoogleAuthState.SignedOut
+                                        } catch (error: kotlinx.coroutines.CancellationException) {
+                                            throw error
+                                        } catch (_: Exception) {
+                                            googleAuthState = GoogleAuthState.Failed(
+                                                "Google sign-out failed. Try again."
+                                            )
                                         }
                                     }
                                 },

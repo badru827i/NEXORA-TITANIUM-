@@ -1,4 +1,4 @@
 <resources>
-    <!-- Replace this placeholder with the Web application OAuth client ID from Google Cloud Console. -->
-    <string name="google_server_client_id">YOUR_WEB_CLIENT_ID.apps.googleusercontent.com</string>
+    <!-- Web application OAuth client ID; this is not a client secret. -->
+    <string name="google_server_client_id">450858772274-u7o4i6psjv1jbf0i0gvsi7e4p7hvvr2n.apps.googleusercontent.com</string>
 </resources>

@@ -21,9 +21,19 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: |
+            platform-tools
+            platforms;android-35
+            build-tools;35.0.0
+      - name: Validate Gradle Wrapper
+        uses: gradle/actions/wrapper-validation@v4
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
+      - name: Verify Gradle Wrapper
+        run: ./gradlew --version
 
       - name: Restore debug keystore cache
         uses: actions/cache@v4
@@ -50,7 +60,7 @@ jobs:
 
       - name: Build debug APK
         shell: bash
-        run: gradle :app:assembleDebug --console=plain
+        run: ./gradlew :app:assembleDebug --console=plain
 
       - name: Extract and verify APK signing fingerprints
         shell: bash
@@ -67,7 +77,12 @@ jobs:
           echo "- APK: $APK" >> "$GITHUB_STEP_SUMMARY"
           echo >> "$GITHUB_STEP_SUMMARY"
 
-          APKSIGNER="$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -type f -name apksigner 2>/dev/null | sort -V | tail -n 1)"
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [ -z "$SDK_ROOT" ]; then
+            echo "::error::Android SDK path is not configured."
+            exit 1
+          fi
+          APKSIGNER="$(find "$SDK_ROOT/build-tools" -type f -name apksigner 2>/dev/null | sort -V | tail -n 1)"
           if [ -z "$APKSIGNER" ]; then
             echo "::error::apksigner not found in Android SDK build-tools."
             exit 1
@@ -75,7 +90,7 @@ jobs:
 
           echo "### Certificate actually embedded in APK" >> "$GITHUB_STEP_SUMMARY"
           "$APKSIGNER" verify --print-certs "$APK" | tee apk-certificate.txt
-          grep -E 'Signer #1 certificate SHA-1 digest:|Signer #1 certificate SHA-256 digest:' apk-certificate.txt >> "$GITHUB_STEP_SUMMARY"
+          grep -E 'certificate SHA-1 digest:|certificate SHA-256 digest:' apk-certificate.txt >> "$GITHUB_STEP_SUMMARY"
 
           echo >> "$GITHUB_STEP_SUMMARY"
           echo "### Debug keystore certificate" >> "$GITHUB_STEP_SUMMARY"
@@ -84,7 +99,7 @@ jobs:
 
           echo >> "$GITHUB_STEP_SUMMARY"
           echo "### Match check" >> "$GITHUB_STEP_SUMMARY"
-          APK_SHA1="$(sed -n 's/.*SHA-1 digest: //p' apk-certificate.txt | head -n 1 | tr -d ':' | tr '[:lower:]' '[:upper:]')"
+          APK_SHA1="$(sed -n 's/.*certificate SHA-1 digest: //p' apk-certificate.txt | head -n 1 | tr -d ':' | tr '[:lower:]' '[:upper:]')"
           KEY_SHA1="$(sed -n 's/^[[:space:]]*SHA1: //p' keystore-certificate.txt | head -n 1 | tr -d ':' | tr '[:lower:]' '[:upper:]')"
           if [ -n "$APK_SHA1" ] && [ "$APK_SHA1" = "$KEY_SHA1" ]; then
             echo "PASS — APK certificate SHA-1 matches the debug keystore." | tee -a "$GITHUB_STEP_SUMMARY"
