@@ -3,6 +3,9 @@ package com.nexora.titanium.ai
 /**
  * Deterministic provider router. It never fabricates an account session:
  * callers must supply accounts whose authorization has already been verified.
+ *
+ * Explicit provider preference wins first. Within that preference group,
+ * FreeTierPolicy ranks known free accounts ahead of unknown and paid plans.
  */
 class ProviderRouter(adapters: List<AIProviderAdapter>) {
     private val adaptersByProvider = adapters.associateBy { it.provider }
@@ -11,24 +14,26 @@ class ProviderRouter(adapters: List<AIProviderAdapter>) {
         request: ProviderRequest,
         accounts: List<ProviderAccount>,
         preferredProvider: AIProvider? = null,
-        excludedAccountIds: Set<String> = emptySet()
+        excludedAccountIds: Set<String> = emptySet(),
+        usage: Map<String, ProviderUsageSnapshot> = emptyMap(),
+        freeFirst: Boolean = true
     ): RoutedResponse {
-        val candidates = accounts
-            .asSequence()
-            .filter { it.enabled }
-            .filter { it.status == ProviderAccountStatus.CONNECTED }
-            .filterNot { it.id in excludedAccountIds }
+        val eligible = accounts
+            .filter { it.id !in excludedAccountIds }
             .filter { adaptersByProvider.containsKey(it.provider) }
+
+        val ranked = FreeTierPolicy.rank(eligible, usage, freeFirst)
+        val candidates = ranked.withIndex()
             .sortedWith(
-                compareBy<ProviderAccount> { if (preferredProvider == null || it.provider == preferredProvider) 0 else 1 }
-                    .thenBy { it.priority }
-                    .thenBy { it.id }
+                compareBy<IndexedValue<ProviderAccount>> {
+                    if (preferredProvider != null && it.value.provider == preferredProvider) 0 else 1
+                }.thenBy { it.index }
             )
-            .toList()
+            .map { it.value }
 
         if (candidates.isEmpty()) {
             throw IllegalStateException(
-                "No authorized AI provider account is connected. Connect a provider first."
+                "No eligible authorized AI provider account is connected. Check account status and usage availability."
             )
         }
 
