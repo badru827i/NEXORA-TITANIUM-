@@ -11,6 +11,8 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      ANDROID_USER_HOME: ${{ runner.temp }}/nexora-android-user-home
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -32,23 +34,29 @@ jobs:
       - name: Restore debug keystore
         uses: actions/cache@v4
         with:
-          path: ~/.android/debug.keystore
-          key: nexora-titanium-debug-keystore-${{ runner.os }}-v1
+          path: ${{ runner.temp }}/nexora-android-user-home/debug.keystore
+          key: nexora-titanium-debug-keystore-${{ runner.os }}-v2
       - name: Create debug keystore if missing
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p "$HOME/.android"
-          if [ ! -s "$HOME/.android/debug.keystore" ]; then
+          mkdir -p "$ANDROID_USER_HOME"
+          if [ ! -s "$ANDROID_USER_HOME/debug.keystore" ]; then
             keytool -genkeypair -noprompt \
-              -keystore "$HOME/.android/debug.keystore" \
+              -keystore "$ANDROID_USER_HOME/debug.keystore" \
               -storepass android \
               -alias androiddebugkey \
               -keypass android \
               -dname "CN=Android Debug,O=Android,C=US" \
               -keyalg RSA -keysize 2048 -validity 10000
           fi
-          test -s "$HOME/.android/debug.keystore"
+          test -s "$ANDROID_USER_HOME/debug.keystore"
+      - name: Verify configured debug signing keystore
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./gradlew :app:signingReport --console=plain | tee signing-report.txt
+          grep -F "Store: $ANDROID_USER_HOME/debug.keystore" signing-report.txt
       - name: Validate Google Sign-In configuration
         shell: bash
         run: |
@@ -77,7 +85,7 @@ jobs:
         run: |
           set -euo pipefail
           APK="app/build/outputs/apk/debug/app-debug.apk"
-          KEYSTORE="$HOME/.android/debug.keystore"
+          KEYSTORE="$ANDROID_USER_HOME/debug.keystore"
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
           if [ -z "$SDK_ROOT" ]; then
             echo "::error::Android SDK path is not configured."
@@ -113,4 +121,5 @@ jobs:
             app/build/outputs/apk/debug/*.apk
             apk-certificate.txt
             keystore-certificate.txt
+            signing-report.txt
           if-no-files-found: error
