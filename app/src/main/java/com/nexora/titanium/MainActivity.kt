@@ -2,6 +2,9 @@ package com.nexora.titanium
 
 import android.os.Bundle
 import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.util.Log
 import com.nexora.titanium.auth.AuthRepository
 import com.nexora.titanium.auth.GoogleAuthManager
 import kotlinx.coroutines.launch
@@ -36,6 +39,18 @@ private val Violet = Color(0xFF8B7CFF)
 private val Muted = Color(0xFF9BA8C3)
 
 data class ChatMessage(val text: String, val fromUser: Boolean)
+
+/** Resolve the hosting Activity through Compose/themed ContextWrapper layers. */
+private fun Context.findActivity(): Activity? {
+    var current: Context = this
+    while (current is ContextWrapper) {
+        if (current is Activity) return current
+        val next = current.baseContext
+        if (next === current) break
+        current = next
+    }
+    return current as? Activity
+}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -278,7 +293,7 @@ fun NexoraApp() {
                         Text(googleAuthMessage, color = Muted, fontSize = 11.sp)
                         Button(
                             onClick = {
-                                val host = context as? Activity
+                                val host = context.findActivity()
                                 if (host == null) {
                                     googleAuthMessage = "Unable to open Google sign-in from this screen."
                                 } else {
@@ -290,7 +305,7 @@ fun NexoraApp() {
                                             googleEmail = session.email
                                             googleAuthMessage = "Google ID token received. Server-side token verification is still required."
                                         } catch (error: Exception) {
-                                            googleAuthMessage = error.message ?: "Google sign-in was cancelled or failed."
+                                            Log.e("NEXORA_AUTH", "Google sign-in failed", error)\n                                            googleAuthMessage = "${error.javaClass.simpleName}: ${error.message ?: "Google sign-in failed. Check Google Play services and OAuth setup."}"
                                         } finally {
                                             googleBusy = false
                                         }
@@ -312,7 +327,7 @@ fun NexoraApp() {
                                             googleEmail = null
                                             googleAuthMessage = "Signed out."
                                         } catch (error: Exception) {
-                                            googleAuthMessage = error.message ?: "Sign-out failed."
+                                            Log.e("NEXORA_AUTH", "Google sign-out failed", error)\n                                            googleAuthMessage = "${error.javaClass.simpleName}: ${error.message ?: "Sign-out failed."}"
                                         }
                                     }
                                 },
