@@ -305,7 +305,8 @@ fun NexoraApp() {
                                             googleEmail = session.email
                                             googleAuthMessage = "Google ID token received. Server-side token verification is still required."
                                         } catch (error: Exception) {
-                                            Log.e("NEXORA_AUTH", "Google sign-in failed", error)\n                                            googleAuthMessage = "${error.javaClass.simpleName}: ${error.message ?: "Google sign-in failed. Check Google Play services and OAuth setup."}"
+                                            Log.e("NEXORA_AUTH", "Google sign-in failed", error)
+                                            googleAuthMessage = "${error.javaClass.simpleName}: ${error.message ?: "Google sign-in failed. Check Google Play services and OAuth setup."}"
                                         } finally {
                                             googleBusy = false
                                         }
@@ -327,7 +328,8 @@ fun NexoraApp() {
                                             googleEmail = null
                                             googleAuthMessage = "Signed out."
                                         } catch (error: Exception) {
-                                            Log.e("NEXORA_AUTH", "Google sign-out failed", error)\n                                            googleAuthMessage = "${error.javaClass.simpleName}: ${error.message ?: "Sign-out failed."}"
+                                            Log.e("NEXORA_AUTH", "Google sign-out failed", error)
+                                            googleAuthMessage = "${error.javaClass.simpleName}: ${error.message ?: "Sign-out failed."}"
                                         }
                                     }
                                 },
