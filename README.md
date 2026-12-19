@@ -20,3 +20,17 @@ The current UI is a starter MVP. Live provider requests, secure credential stora
 
 ## Build
 Run `gradle assembleDebug` with JDK 17 and Android SDK configured.
+
+
+## Google Sign-In setup
+
+Google Sign-In is scaffolded with Android Credential Manager.
+
+1. Create an OAuth 2.0 **Web application** client ID in Google Cloud Console.
+2. Configure the Android OAuth client for this app's package name (`com.nexora.titanium`) and signing certificate SHA-1.
+3. In `app/src/main/res/values/strings.xml`, replace `YOUR_WEB_CLIENT_ID.apps.googleusercontent.com` with the Web application client ID.
+4. Rebuild the app and test the Google account chooser on a physical Android device.
+
+The Web client ID is an identifier, not a client secret. Never commit a Google client secret, service-account key, private key, or provider API key to this public repository.
+
+**Authentication limitation:** the app currently obtains a Google ID token and stores only the user's display name/email locally. A trusted backend must verify the ID token before the app treats the user as fully authenticated or protects account data. Google Sign-In does not connect ChatGPT, Claude, or Gemini provider accounts.
