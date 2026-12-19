@@ -16,6 +16,7 @@ import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -43,7 +44,10 @@ fun NexoraApp() {
     var selectedModel by remember { mutableStateOf("Auto Router") }
     var prompt by remember { mutableStateOf("") }
     var showAccounts by remember { mutableStateOf(false) }
-    val messages = remember { mutableStateListOf<ChatMessage>() }
+    val context = LocalContext.current
+    val memoryStore = remember(context) { WorkMemoryStore(context.applicationContext) }
+    val projectId = "default-project"
+    val messages = remember(memoryStore) { mutableStateListOf<ChatMessage>().apply { addAll(memoryStore.loadMessages(projectId)) } }
     val models = listOf("Auto Router", "ChatGPT", "Claude", "Gemini")
 
     MaterialTheme(
@@ -99,8 +103,14 @@ fun NexoraApp() {
                         )
                         IconButton(onClick = {
                             if (prompt.isNotBlank()) {
-                                messages.add(ChatMessage(prompt.trim(), true))
-                                messages.add(ChatMessage("NEXORA is ready. Connect a provider account in Settings to enable live AI responses.", false))
+                                val userText = prompt.trim()
+                                val assistantText = "NEXORA is ready. Connect a provider account in Settings to enable live AI responses."
+                                messages.add(ChatMessage(userText, true))
+                                memoryStore.saveMessage(projectId, userText, true)
+                                messages.add(ChatMessage(assistantText, false))
+                                memoryStore.saveMessage(projectId, assistantText, false)
+                                val checkpoint = messages.takeLast(12).joinToString("\\n") { if (it.fromUser) "User: ${it.text}" else "AI: ${it.text}" }
+                                memoryStore.saveCheckpoint(projectId, checkpoint, messages.size)
                                 prompt = ""
                             }
                         }) { Icon(Icons.Default.Send, contentDescription = "Send", tint = Violet) }
@@ -113,7 +123,7 @@ fun NexoraApp() {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("ACTIVE ENGINE", color = Muted, fontSize = 10.sp, letterSpacing = 1.5.sp)
                     Spacer(Modifier.weight(1f))
-                    Text("● LOCAL UI", color = Color(0xFF55D6A3), fontSize = 10.sp)
+                    Text("● SHARED MEMORY • AUTO-SAVE", color = Color(0xFF55D6A3), fontSize = 10.sp)
                 }
                 Spacer(Modifier.height(8.dp))
                 var expanded by remember { mutableStateOf(false) }
