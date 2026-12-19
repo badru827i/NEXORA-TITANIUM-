@@ -1,0 +1,60 @@
+name: NEXORA Android Signing Fingerprints
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  signing-fingerprints:
+    name: Generate Android signing report
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Generate signing report
+        shell: bash
+        run: |
+          set -o pipefail
+          gradle :app:signingReport --console=plain | tee signing-report.txt
+
+      - name: Add fingerprints to job summary
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "## NEXORA TITANIUM — Android signing fingerprints"
+            echo
+            echo "- Expected application ID: com.nexora.titanium"
+            echo "- Copy the SHA-1 from the debug variant into the Android OAuth client for development."
+            echo "- A release SHA-1 appears only when a real release signing configuration is present."
+            echo "- For a Google Play release, use the App signing key certificate SHA-1 shown in Play Console, not an ephemeral CI key."
+            echo
+            if [ -f signing-report.txt ]; then
+              awk '/Variant:/{variant=$0} /SHA1:/{print variant; print; print ""}' signing-report.txt
+            else
+              echo "Gradle did not produce a signing report. Check the job logs."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload full signing report
+        if: always() && hashFiles('signing-report.txt') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexora-android-signing-report
+          path: signing-report.txt
+          if-no-files-found: warn
+          retention-days: 7
