@@ -10,7 +10,7 @@ jobs:
   signing-fingerprints:
     name: Generate Android signing report
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
 
     steps:
       - name: Checkout repository
@@ -24,6 +24,33 @@ jobs:
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
+
+      # Keep the same debug certificate between workflow runs while the cache exists.
+      # This key is for development/debug APKs only, never for production releases.
+      - name: Restore persistent debug keystore
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: nexora-titanium-debug-keystore-v1
+
+      - name: Create debug keystore if missing
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.android"
+          if [ ! -f "$HOME/.android/debug.keystore" ]; then
+            keytool -genkeypair -v \
+              -keystore "$HOME/.android/debug.keystore" \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -dname "CN=Android Debug,O=Android,C=US" \
+              -keyalg RSA -keysize 2048 -validity 10000
+          fi
+
+      - name: Build debug APK
+        shell: bash
+        run: gradle :app:assembleDebug --console=plain
 
       - name: Generate signing report
         shell: bash
@@ -39,14 +66,26 @@ jobs:
             echo "## NEXORA TITANIUM — Android signing fingerprints"
             echo
             echo "- Expected application ID: com.nexora.titanium"
-            echo "- Copy the SHA-1 from the debug variant into the Android OAuth client for development."
-            echo "- A release SHA-1 appears only when a real release signing configuration is present."
-            echo "- For a Google Play release, use the App signing key certificate SHA-1 shown in Play Console, not an ephemeral CI key."
+            echo "- This workflow uses the cached CI debug keystore for development builds."
+            echo "- Cache can be evicted; if the fingerprint changes, update the Android OAuth client."
+            echo "- Never use this debug certificate for a production release."
+            echo "- For Google Play releases, use the App signing key SHA-1 shown in Play Console."
             echo
             if [ -f signing-report.txt ]; then
-              awk '/Variant:/{variant=$0} /SHA1:/{print variant; print; print ""}' signing-report.txt
+              awk '
+                /Variant: debug/ { show=1; print; next }
+                /Variant:/ { show=0 }
+                show && /Config:/ { print }
+                show && /Store:/ { print }
+                show && /Alias:/ { print }
+                show && /SHA1:/ { print; found=1 }
+                show && /SHA-256:/ { print }
+                END {
+                  if (!found) print "No debug SHA1 found in signing report."
+                }
+              ' signing-report.txt
             else
-              echo "Gradle did not produce a signing report. Check the job logs."
+              echo "Gradle did not produce signing-report.txt. Check the job logs."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
