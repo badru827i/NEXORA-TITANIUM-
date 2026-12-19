@@ -14,7 +14,7 @@ object TerminalCommandPolicy {
         val trimmed = input.trim()
         require(trimmed.isNotEmpty()) { "Enter a command." }
         require(trimmed.length <= 256) { "Command is too long." }
-        require(trimmed.none { it in charArrayOf(';', '|', '&', '`', '$', '>', '<', '\\n', '\\r') }) {
+        require(trimmed.none { it in charArrayOf(';', '|', '&', '`', '$', '>', '<', '\n', '\r') }) {
             "Shell operators and command chaining are not allowed."
         }
         val parts = trimmed.split(Regex("\\s+"))
