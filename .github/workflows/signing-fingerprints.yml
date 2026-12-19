@@ -25,9 +25,7 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      # Keep the same debug certificate between workflow runs while the cache exists.
-      # This key is for development/debug APKs only, never for production releases.
-      - name: Restore persistent debug keystore
+      - name: Restore debug keystore cache
         uses: actions/cache@v4
         with:
           path: ~/.android/debug.keystore
@@ -38,8 +36,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$HOME/.android"
-          if [ ! -f "$HOME/.android/debug.keystore" ]; then
-            keytool -genkeypair -v \
+          if [ ! -s "$HOME/.android/debug.keystore" ]; then
+            keytool -genkeypair -noprompt -v \
               -keystore "$HOME/.android/debug.keystore" \
               -storepass android \
               -alias androiddebugkey \
@@ -47,53 +45,62 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US" \
               -keyalg RSA -keysize 2048 -validity 10000
           fi
+          test -s "$HOME/.android/debug.keystore"
+          echo "Debug keystore exists at $HOME/.android/debug.keystore"
 
       - name: Build debug APK
         shell: bash
         run: gradle :app:assembleDebug --console=plain
 
-      - name: Generate signing report
+      - name: Extract and verify APK signing fingerprints
         shell: bash
         run: |
-          set -o pipefail
-          gradle :app:signingReport --console=plain | tee signing-report.txt
+          set -euo pipefail
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          KEYSTORE="$HOME/.android/debug.keystore"
+          test -s "$APK"
+          test -s "$KEYSTORE"
 
-      - name: Add fingerprints to job summary
+          echo "## NEXORA TITANIUM — Verified debug APK fingerprints" >> "$GITHUB_STEP_SUMMARY"
+          echo >> "$GITHUB_STEP_SUMMARY"
+          echo "- Application ID: com.nexora.titanium" >> "$GITHUB_STEP_SUMMARY"
+          echo "- APK: $APK" >> "$GITHUB_STEP_SUMMARY"
+          echo >> "$GITHUB_STEP_SUMMARY"
+
+          APKSIGNER="$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -type f -name apksigner 2>/dev/null | sort -V | tail -n 1)"
+          if [ -z "$APKSIGNER" ]; then
+            echo "::error::apksigner not found in Android SDK build-tools."
+            exit 1
+          fi
+
+          echo "### Certificate actually embedded in APK" >> "$GITHUB_STEP_SUMMARY"
+          "$APKSIGNER" verify --print-certs "$APK" | tee apk-certificate.txt
+          grep -E 'Signer #1 certificate SHA-1 digest:|Signer #1 certificate SHA-256 digest:' apk-certificate.txt >> "$GITHUB_STEP_SUMMARY"
+
+          echo >> "$GITHUB_STEP_SUMMARY"
+          echo "### Debug keystore certificate" >> "$GITHUB_STEP_SUMMARY"
+          keytool -list -v -keystore "$KEYSTORE" -storepass android -alias androiddebugkey > keystore-certificate.txt
+          grep -E 'SHA1:|SHA-256:' keystore-certificate.txt | tee -a "$GITHUB_STEP_SUMMARY"
+
+          echo >> "$GITHUB_STEP_SUMMARY"
+          echo "### Match check" >> "$GITHUB_STEP_SUMMARY"
+          APK_SHA1="$(sed -n 's/.*SHA-1 digest: //p' apk-certificate.txt | head -n 1 | tr -d ':' | tr '[:lower:]' '[:upper:]')"
+          KEY_SHA1="$(sed -n 's/^[[:space:]]*SHA1: //p' keystore-certificate.txt | head -n 1 | tr -d ':' | tr '[:lower:]' '[:upper:]')"
+          if [ -n "$APK_SHA1" ] && [ "$APK_SHA1" = "$KEY_SHA1" ]; then
+            echo "PASS — APK certificate SHA-1 matches the debug keystore." | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::error::APK certificate SHA-1 does not match the debug keystore."
+            echo "FAIL — APK certificate SHA-1 does not match the debug keystore." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+      - name: Upload signing diagnostics
         if: always()
-        shell: bash
-        run: |
-          {
-            echo "## NEXORA TITANIUM — Android signing fingerprints"
-            echo
-            echo "- Expected application ID: com.nexora.titanium"
-            echo "- This workflow uses the cached CI debug keystore for development builds."
-            echo "- Cache can be evicted; if the fingerprint changes, update the Android OAuth client."
-            echo "- Never use this debug certificate for a production release."
-            echo "- For Google Play releases, use the App signing key SHA-1 shown in Play Console."
-            echo
-            if [ -f signing-report.txt ]; then
-              awk '
-                /Variant: debug/ { show=1; print; next }
-                /Variant:/ { show=0 }
-                show && /Config:/ { print }
-                show && /Store:/ { print }
-                show && /Alias:/ { print }
-                show && /SHA1:/ { print; found=1 }
-                show && /SHA-256:/ { print }
-                END {
-                  if (!found) print "No debug SHA1 found in signing report."
-                }
-              ' signing-report.txt
-            else
-              echo "Gradle did not produce signing-report.txt. Check the job logs."
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Upload full signing report
-        if: always() && hashFiles('signing-report.txt') != ''
         uses: actions/upload-artifact@v4
         with:
-          name: nexora-android-signing-report
-          path: signing-report.txt
+          name: nexora-android-signing-diagnostics
+          path: |
+            apk-certificate.txt
+            keystore-certificate.txt
           if-no-files-found: warn
           retention-days: 7
