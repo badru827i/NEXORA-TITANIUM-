@@ -48,6 +48,8 @@ fun NexoraApp() {
     var showAccounts by remember { mutableStateOf(false) }
     var showTerminal by remember { mutableStateOf(false) }
     var showMcp by remember { mutableStateOf(false) }
+    var autoSaveMemory by remember { mutableStateOf(true) }
+    var autoFailover by remember { mutableStateOf(false) }
     var mcpName by remember { mutableStateOf("") }
     var mcpUrl by remember { mutableStateOf("") }
     var mcpSaved by remember { mutableStateOf(false) }
@@ -263,6 +265,22 @@ fun NexoraApp() {
                                 Text(it, Modifier.weight(1f))
                                 Text("Not connected", color = Muted, fontSize = 11.sp)
                             }
+                        }
+                        Divider(color = Color(0xFF303B55))
+                        Text("APP SETTINGS", color = Violet, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Auto-save shared memory")
+                                Text("Keep chat history and checkpoints on this device", color = Muted, fontSize = 10.sp)
+                            }
+                            Switch(checked = autoSaveMemory, onCheckedChange = { autoSaveMemory = it })
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Automatic account failover")
+                                Text("Requires working provider connections; not active yet", color = Muted, fontSize = 10.sp)
+                            }
+                            Switch(checked = autoFailover, onCheckedChange = { autoFailover = it })
                         }
                         Text("Provider API/OAuth setup is required before live requests. Never paste secrets into a public repository.", color = Muted, fontSize = 11.sp)
                     }
