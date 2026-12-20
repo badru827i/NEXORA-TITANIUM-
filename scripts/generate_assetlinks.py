@@ -16,13 +16,13 @@ from pathlib import Path
 package_name = os.environ.get("NEXORA_PACKAGE_NAME", "com.nexora.titanium").strip()
 fingerprint = os.environ.get("NEXORA_SHA256", "").strip().upper()
 
-if not re.fullmatch(r"[A-Z0-9_]+(?:\\.[A-Z0-9_]+)*", package_name):
+if not re.fullmatch(r"[A-Z0-9_]+(?:\.[A-Z0-9_]+)*", package_name):
     raise SystemExit("Invalid NEXORA_PACKAGE_NAME.")
 
 normalized = re.sub(r"[^0-9A-F]", "", fingerprint)
 if not re.fullmatch(r"[0-9A-F]{64}", normalized):
     raise SystemExit(
-        "NEXORA_SHA256 must be the  SHA-256 signing certificate fingerprint "
+        "NEXORA_SHA256 must be the SHA-256 signing certificate fingerprint "
         "(64 hexadecimal characters, colons optional)."
     )
 
@@ -40,6 +40,6 @@ document = [
 
 output = Path("firebase-public/.well-known/assetlinks.json")
 output.parent.mkdir(parents=True, exist_ok=True)
-output.write_text(json.dumps(document, indent=2) + "\\n", encoding="utf-8")
+output.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
 print(f"Generated {output} for {package_name}.")
 print("Deploy this file only after confirming the fingerprint matches the installed APK.")
