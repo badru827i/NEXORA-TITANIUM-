@@ -21,7 +21,6 @@ The current UI is a starter MVP. Live provider requests, secure credential stora
 ## Build
 Run `gradle assembleDebug` with JDK 17 and Android SDK configured.
 
-
 ## Google Sign-In setup
 
 Google Sign-In is scaffolded with Android Credential Manager.
@@ -34,3 +33,9 @@ Google Sign-In is scaffolded with Android Credential Manager.
 The Web client ID is an identifier, not a client secret. Never commit a Google client secret, service-account key, private key, or provider API key to this public repository.
 
 **Authentication limitation:** the app currently obtains a Google ID token and stores only the user's display name/email locally. A trusted backend must verify the ID token before the app treats the user as fully authenticated or protects account data. Google Sign-In does not connect ChatGPT, Claude, or Gemini provider accounts.
+
+## Firebase Hosting for ChatGPT Android App Links
+
+A zero-custom-backend Firebase Hosting scaffold is available. It serves the Android Digital Asset Links file over free Firebase HTTPS hosting; it does not exchange OAuth codes or act as an authentication server.
+
+See [Firebase Hosting + Android App Links setup](docs/FIREBASE_HOSTING_APP_LINKS.md) for project creation, certificate fingerprint generation, deployment, the exact callback path, and the remaining OpenAI OAuth approval requirements.
