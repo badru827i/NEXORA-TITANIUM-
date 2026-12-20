@@ -2,7 +2,6 @@ package com.nexora.titanium.auth
 
 import android.app.Activity
 import android.content.Context
-import android.content.MutableContextWrapper
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
@@ -38,19 +37,18 @@ class GoogleAuthManager(context: Context) {
             "Google Web Client ID is missing or malformed in res/values/strings.xml."
         }
 
-        // This is the explicit button flow. Do not start with the generic
-        // credential bottom-sheet request: the user has explicitly tapped
-        // "Continue with Google".
+        // Use the explicit Google sign-in option because the user has tapped
+        // the Google button and expects the account-selection UI to appear.
         val signInOption = GetSignInWithGoogleOption.Builder(clientId).build()
         val request = GetCredentialRequest.Builder()
             .addCredentialOption(signInOption)
             .build()
 
-        // Credential Manager launches system UI, so use the foreground
-        // Activity context rather than the application context.
+        // Pass the foreground Activity directly. Credential Manager needs an
+        // Activity context to launch the Google account-selection UI.
         val credentialManager = CredentialManager.create(activity)
         val result = credentialManager.getCredential(
-            context = MutableContextWrapper(activity),
+            context = activity,
             request = request
         )
 
