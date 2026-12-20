@@ -7,6 +7,7 @@ import android.content.ContextWrapper
 import android.util.Log
 import com.nexora.titanium.auth.AuthRepository
 import com.nexora.titanium.auth.GoogleAuthManager
+import com.nexora.titanium.terminal.TerminalCommandPolicy
 import kotlinx.coroutines.launch
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -67,7 +68,8 @@ fun NexoraApp() {
     var showAccounts by remember { mutableStateOf(false) }
     var showTerminal by remember { mutableStateOf(false) }
     var showMcp by remember { mutableStateOf(false) }
-    var autoSaveMemory by remember { mutableStateOf(true) }
+    val settingsPrefs = LocalContext.current.getSharedPreferences("nexora_settings", android.content.Context.MODE_PRIVATE)
+    var autoSaveMemory by remember { mutableStateOf(settingsPrefs.getBoolean("auto_save_memory", true)) }
     var autoFailover by remember { mutableStateOf(false) }
     var mcpName by remember { mutableStateOf("") }
     var mcpUrl by remember { mutableStateOf("") }
@@ -142,13 +144,17 @@ fun NexoraApp() {
                         IconButton(onClick = {
                             if (prompt.isNotBlank()) {
                                 val userText = prompt.trim()
-                                val assistantText = "NEXORA is ready. Connect a provider account in Settings to enable live AI responses."
+                                val assistantText = "Your message is saved locally. Connect an authorized provider account to receive a real AI response."
                                 messages.add(ChatMessage(userText, true))
-                                memoryStore.saveMessage(projectId, userText, true)
-                                messages.add(ChatMessage(assistantText, false))
-                                memoryStore.saveMessage(projectId, assistantText, false)
-                                val checkpoint = messages.takeLast(12).joinToString("\\n") { if (it.fromUser) "User: ${it.text}" else "AI: ${it.text}" }
-                                memoryStore.saveCheckpoint(projectId, checkpoint, messages.size)
+                                if (autoSaveMemory) {
+                                    memoryStore.saveMessage(projectId, userText, true)
+                                    messages.add(ChatMessage(assistantText, false))
+                                    memoryStore.saveMessage(projectId, assistantText, false)
+                                    val checkpoint = messages.takeLast(12).joinToString("\\n") { if (it.fromUser) "User: ${it.text}" else "NEXORA: ${it.text}" }
+                                    memoryStore.saveCheckpoint(projectId, checkpoint, messages.size)
+                                } else {
+                                    messages.add(ChatMessage(assistantText, false))
+                                }
                                 prompt = ""
                             }
                         }) { Icon(Icons.Default.Send, contentDescription = "Send", tint = Violet) }
@@ -232,7 +238,8 @@ fun NexoraApp() {
                         OutlinedTextField(value = terminalInput, onValueChange = { terminalInput = it }, label = { Text("Command") }, singleLine = true)
                         Button(onClick = {
                             val command = terminalInput.trim()
-                            val result = when (command) {
+                            val parsedCommand = runCatching { TerminalCommandPolicy.parse(command).name }.getOrNull()
+                            val result = when (parsedCommand) {
                                 "help" -> "Supported: help, pwd, ls, date, whoami, clear"
                                 "pwd" -> context.filesDir.absolutePath
                                 "ls" -> context.filesDir.list()?.joinToString("\\n") ?: "(empty)"
@@ -360,7 +367,11 @@ fun NexoraApp() {
                                 Text("Auto-save shared memory")
                                 Text("Keep chat history and checkpoints on this device", color = Muted, fontSize = 10.sp)
                             }
-                            Switch(checked = autoSaveMemory, onCheckedChange = { autoSaveMemory = it })
+                            Switch(checked = autoSaveMemory, onCheckedChange = {
+                                autoSaveMemory = it
+                                context.getSharedPreferences("nexora_settings", android.content.Context.MODE_PRIVATE)
+                                    .edit().putBoolean("auto_save_memory", it).apply()
+                            })
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
