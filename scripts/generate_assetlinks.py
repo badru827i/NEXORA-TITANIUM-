@@ -16,7 +16,7 @@ from pathlib import Path
 package_name = os.environ.get("NEXORA_PACKAGE_NAME", "com.nexora.titanium").strip()
 fingerprint = os.environ.get("NEXORA_SHA256", "").strip().upper()
 
-if not re.fullmatch(r"[A-Z0-9_]+(?:\.[A-Z0-9_]+)*", package_name):
+if not re.fullmatch(r"(?i)[A-Z0-9_]+(?:\.[A-Z0-9_]+)*", package_name):
     raise SystemExit("Invalid NEXORA_PACKAGE_NAME.")
 
 normalized = re.sub(r"[^0-9A-F]", "", fingerprint)
