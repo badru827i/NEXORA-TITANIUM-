@@ -14,6 +14,22 @@ data class ProjectMemory(
     val updatedAt: Long
 )
 
+data class ProjectAttachment(
+    val id: Long,
+    val projectId: String,
+    val displayName: String,
+    val mimeType: String,
+    val contentUri: String,
+    val createdAt: Long
+)
+
+data class ProjectDecision(
+    val id: Long,
+    val projectId: String,
+    val decision: String,
+    val createdAt: Long
+)
+
 /**
  * On-device project memory shared by every provider/account profile.
  * Provider credentials are deliberately kept outside this database.
@@ -22,7 +38,7 @@ class WorkMemoryStore(context: Context) : SQLiteOpenHelper(
     context.applicationContext, "nexora_work_memory.db", null, DATABASE_VERSION
 ) {
     companion object {
-        private const val DATABASE_VERSION = 2
+        private const val DATABASE_VERSION = 3
         private const val DEFAULT_TITLE = "Untitled project"
     }
 
@@ -35,6 +51,8 @@ class WorkMemoryStore(context: Context) : SQLiteOpenHelper(
         createProjectsTable(db)
         createMessagesTable(db)
         createCheckpointsTable(db)
+        createAttachmentsTable(db)
+        createDecisionsTable(db)
         createIndexes(db)
     }
 
@@ -50,6 +68,10 @@ class WorkMemoryStore(context: Context) : SQLiteOpenHelper(
                 arrayOf(DEFAULT_TITLE)
             )
             createIndexes(db)
+        }
+        if (oldVersion < 3) {
+            createAttachmentsTable(db)
+            createDecisionsTable(db)
         }
     }
 
@@ -88,6 +110,32 @@ class WorkMemoryStore(context: Context) : SQLiteOpenHelper(
                 message_count INTEGER NOT NULL CHECK(message_count >= 0)
             )""".trimIndent()
         )
+    }
+
+    private fun createAttachmentsTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """CREATE TABLE IF NOT EXISTS attachments (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                project_id TEXT NOT NULL,
+                display_name TEXT NOT NULL,
+                mime_type TEXT NOT NULL,
+                content_uri TEXT NOT NULL,
+                created_at INTEGER NOT NULL
+            )""".trimIndent()
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_attachments_project_id ON attachments(project_id, id)")
+    }
+
+    private fun createDecisionsTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """CREATE TABLE IF NOT EXISTS decisions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                project_id TEXT NOT NULL,
+                decision TEXT NOT NULL,
+                created_at INTEGER NOT NULL
+            )""".trimIndent()
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_decisions_project_id ON decisions(project_id, id)")
     }
 
     private fun createIndexes(db: SQLiteDatabase) {
@@ -222,6 +270,79 @@ class WorkMemoryStore(context: Context) : SQLiteOpenHelper(
             "checkpoints", arrayOf("summary"), "project_id = ?",
             arrayOf(projectId), null, null, null
         ).use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+    }
+
+    /** Save only a URI and metadata; file bytes remain in app storage or the user-selected document. */
+    fun saveAttachment(projectId: String, displayName: String, mimeType: String, contentUri: String): Long {
+        require(projectId.isNotBlank()) { "Project ID cannot be blank." }
+        require(displayName.isNotBlank() && contentUri.isNotBlank()) { "Attachment name and URI are required." }
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            ensureProject(db, projectId)
+            val values = ContentValues().apply {
+                put("project_id", projectId)
+                put("display_name", displayName.take(255))
+                put("mime_type", mimeType.take(127))
+                put("content_uri", contentUri)
+                put("created_at", System.currentTimeMillis())
+            }
+            val id = db.insertOrThrow("attachments", null, values)
+            db.setTransactionSuccessful()
+            return id
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    fun loadAttachments(projectId: String): List<ProjectAttachment> {
+        if (projectId.isBlank()) return emptyList()
+        val items = mutableListOf<ProjectAttachment>()
+        readableDatabase.query(
+            "attachments",
+            arrayOf("id", "project_id", "display_name", "mime_type", "content_uri", "created_at"),
+            "project_id = ?", arrayOf(projectId), null, null, "id ASC"
+        ).use { cursor ->
+            while (cursor.moveToNext()) items += ProjectAttachment(
+                cursor.getLong(0), cursor.getString(1), cursor.getString(2),
+                cursor.getString(3), cursor.getString(4), cursor.getLong(5)
+            )
+        }
+        return items
+    }
+
+    fun saveDecision(projectId: String, decision: String): Long {
+        require(projectId.isNotBlank()) { "Project ID cannot be blank." }
+        require(decision.isNotBlank()) { "Decision cannot be blank." }
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            ensureProject(db, projectId)
+            val values = ContentValues().apply {
+                put("project_id", projectId)
+                put("decision", decision.trim())
+                put("created_at", System.currentTimeMillis())
+            }
+            val id = db.insertOrThrow("decisions", null, values)
+            db.setTransactionSuccessful()
+            return id
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    fun loadDecisions(projectId: String, limit: Int = 100): List<ProjectDecision> {
+        if (projectId.isBlank() || limit <= 0) return emptyList()
+        val items = mutableListOf<ProjectDecision>()
+        readableDatabase.query(
+            "decisions", arrayOf("id", "project_id", "decision", "created_at"),
+            "project_id = ?", arrayOf(projectId), null, null, "id DESC", limit.coerceAtMost(500).toString()
+        ).use { cursor ->
+            while (cursor.moveToNext()) items += ProjectDecision(
+                cursor.getLong(0), cursor.getString(1), cursor.getString(2), cursor.getLong(3)
+            )
+        }
+        return items
     }
 
     fun closeStore() = close()
