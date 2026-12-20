@@ -67,7 +67,8 @@ fun NexoraApp() {
     var showAccounts by remember { mutableStateOf(false) }
     var showTerminal by remember { mutableStateOf(false) }
     var showMcp by remember { mutableStateOf(false) }
-    var autoSaveMemory by remember { mutableStateOf(true) }
+    val settingsPreferences = remember(context) { context.getSharedPreferences("nexora_settings", Context.MODE_PRIVATE) }
+    var autoSaveMemory by remember { mutableStateOf(settingsPreferences.getBoolean("auto_save_memory", true)) }
     var autoFailover by remember { mutableStateOf(false) }
     var mcpName by remember { mutableStateOf("") }
     var mcpUrl by remember { mutableStateOf("") }
@@ -145,11 +146,13 @@ fun NexoraApp() {
                                 val userText = prompt.trim()
                                 val assistantText = "NEXORA is ready. Connect a provider account in Settings to enable live AI responses."
                                 messages.add(ChatMessage(userText, true))
-                                memoryStore.saveMessage(projectId, userText, true)
+                                if (autoSaveMemory) memoryStore.saveMessage(projectId, userText, true)
                                 messages.add(ChatMessage(assistantText, false))
-                                memoryStore.saveMessage(projectId, assistantText, false)
-                                val checkpoint = messages.takeLast(12).joinToString("\\n") { if (it.fromUser) "User: ${it.text}" else "AI: ${it.text}" }
-                                memoryStore.saveCheckpoint(projectId, checkpoint, messages.size)
+                                if (autoSaveMemory) {
+                                    memoryStore.saveMessage(projectId, assistantText, false)
+                                    val checkpoint = messages.takeLast(12).joinToString("\\n") { if (it.fromUser) "User: ${it.text}" else "AI: ${it.text}" }
+                                    memoryStore.saveCheckpoint(projectId, checkpoint, messages.size)
+                                }
                                 prompt = ""
                             }
                         }) { Icon(Icons.Default.Send, contentDescription = "Send", tint = Violet) }
@@ -350,7 +353,10 @@ fun NexoraApp() {
                                 Text("Auto-save shared memory")
                                 Text("Keep chat history and checkpoints on this device", color = Muted, fontSize = 10.sp)
                             }
-                            Switch(checked = autoSaveMemory, onCheckedChange = { autoSaveMemory = it })
+                            Switch(checked = autoSaveMemory, onCheckedChange = {
+                                autoSaveMemory = it
+                                settingsPreferences.edit().putBoolean("auto_save_memory", it).apply()
+                            })
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
