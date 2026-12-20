@@ -80,7 +80,7 @@ fun NexoraApp() {
     val authRepository = remember(context) { AuthRepository(context) }
     var googleEmail by remember { mutableStateOf(authRepository.getActiveEmail()) }
     val googleProfiles = remember { mutableStateListOf<AuthRepository.GoogleProfile>().apply { addAll(authRepository.getProfiles()) } }
-    var googleAuthMessage by remember { mutableStateOf("Google sign-in is not configured yet.") }
+    var googleAuthMessage by remember { mutableStateOf("No Google profile has been added yet.") }
     var googleBusy by remember { mutableStateOf(false) }
     val coroutineScope = rememberCoroutineScope()
     val memoryStore = remember(context) { WorkMemoryStore(context.applicationContext) }
@@ -288,7 +288,7 @@ fun NexoraApp() {
                 title = { Text("Connected AI accounts") },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("Google sign-in", color = Violet, fontWeight = FontWeight.Bold)
+                        Text("Google account profiles", color = Violet, fontWeight = FontWeight.Bold)
                         Text("Google profiles: ${googleProfiles.size}/5", color = if (googleProfiles.isNotEmpty()) Color(0xFF55D6A3) else Muted, fontSize = 13.sp)
                         Text(googleEmail?.let { "Active account: $it" } ?: "No active Google account", color = if (googleEmail != null) Color(0xFF55D6A3) else Muted, fontSize = 12.sp)
                         Text(googleAuthMessage, color = Muted, fontSize = 11.sp)
@@ -305,7 +305,7 @@ fun NexoraApp() {
                                         if (authRepository.saveProfile(session)) {
                                             googleProfiles.clear(); googleProfiles.addAll(authRepository.getProfiles())
                                             googleEmail = authRepository.getActiveEmail()
-                                            googleAuthMessage = "Account saved. ${googleProfiles.size}/5 profiles. Backend verification is still required for secure app identity."
+                                            googleAuthMessage = "Google profile saved. ${googleProfiles.size}/5 profiles. This stores profile details only; backend identity verification is not implemented."
                                         } else googleAuthMessage = "Maximum 5 Google accounts reached. Remove one first."
                                     } catch (cancelled: kotlinx.coroutines.CancellationException) {
                                         googleAuthMessage = "Google sign-in was cancelled."; throw cancelled
@@ -339,7 +339,7 @@ fun NexoraApp() {
                                     }
                                     if (profile.email != googleEmail) TextButton(onClick = {
                                         authRepository.setActiveAccount(profile.email); googleEmail = authRepository.getActiveEmail()
-                                        googleAuthMessage = "Active Google profile switched. Shared project chat remains unchanged."
+                                        googleAuthMessage = "Active profile label switched. This does not re-authenticate Google or switch ChatGPT/Claude/Gemini accounts. Shared project chat remains unchanged."
                                     }) { Text("Use") }
                                     TextButton(onClick = {
                                         authRepository.removeProfile(profile.email); googleProfiles.clear(); googleProfiles.addAll(authRepository.getProfiles())
@@ -348,7 +348,7 @@ fun NexoraApp() {
                                 }
                             }
                         }
-                        Text("Google login is separate from ChatGPT, Claude and Gemini provider access.", color = Muted, fontSize = 12.sp)
+                        Text("Important: these are saved Google profile labels, not five active Google sessions. Switching a profile does not authenticate a provider or change its quota. ChatGPT, Claude and Gemini connections are separate.", color = Muted, fontSize = 12.sp)
                         listOf("OpenAI / ChatGPT", "Anthropic / Claude", "Google / Gemini").forEach {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(it, Modifier.weight(1f))
