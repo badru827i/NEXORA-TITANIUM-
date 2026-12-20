@@ -74,8 +74,6 @@ fun NexoraApp() {
     var mcpName by remember { mutableStateOf("") }
     var mcpUrl by remember { mutableStateOf("") }
     var mcpSaved by remember { mutableStateOf(false) }
-    var terminalInput by remember { mutableStateOf("") }
-    var terminalOutput by remember { mutableStateOf("NEXORA local utility terminal\\nType help to see supported commands.") }
     val googleAuthManager = remember(context) { GoogleAuthManager(context) }
     val authRepository = remember(context) { AuthRepository(context) }
     var googleEmail by remember { mutableStateOf(authRepository.getActiveEmail()) }
@@ -229,36 +227,7 @@ fun NexoraApp() {
 
 
         if (showTerminal) {
-            AlertDialog(
-                onDismissRequest = { showTerminal = false },
-                title = { Text("NEXORA Terminal") },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("Restricted local utility terminal", color = Violet, fontSize = 12.sp)
-                        Surface(color = Ink, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
-                            Text(terminalOutput, Modifier.padding(12.dp), color = Color(0xFF9FE8C3), fontSize = 12.sp)
-                        }
-                        OutlinedTextField(value = terminalInput, onValueChange = { terminalInput = it }, label = { Text("Command") }, singleLine = true)
-                        Button(onClick = {
-                            val command = terminalInput.trim()
-                            val result = when (command) {
-                                "help" -> "Supported: help, pwd, ls, date, whoami, clear"
-                                "pwd" -> context.filesDir.absolutePath
-                                "ls" -> context.filesDir.list()?.joinToString("\\n") ?: "(empty)"
-                                "date" -> java.time.LocalDateTime.now().toString()
-                                "whoami" -> "Android app sandbox (UID ${android.os.Process.myUid()})"
-                                "clear" -> ""
-                                else -> "Command not allowed. Utility commands only."
-                            }
-                            terminalOutput = if (command == "clear") "" else "$ $command\\n$result"
-                            terminalInput = ""
-                        }, modifier = Modifier.fillMaxWidth()) { Text("Run") }
-                        Text("Arbitrary shell execution and device-wide access are disabled for safety.", color = Muted, fontSize = 11.sp)
-                    }
-                },
-                confirmButton = { TextButton(onClick = { showTerminal = false }) { Text("Close") } },
-                containerColor = Panel
-            )
+            NexoraTerminal(onClose = { showTerminal = false })
         }
 
         if (showMcp) {
