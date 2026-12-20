@@ -36,7 +36,7 @@ jobs:
           echo "Application ID: com.nexora.titanium" | tee apk-oauth-fingerprint.txt
           echo "APK: $APK" | tee -a apk-oauth-fingerprint.txt
           "$APKSIGNER" verify --print-certs "$APK" | tee apk-certificate.txt
-          grep -E 'Signer #1 certificate SHA-1 digest:|Signer #1 certificate SHA-256 digest:' apk-certificate.txt | tee -a apk-oauth-fingerprint.txt
+          grep -E 'certificate SHA-1 digest:|certificate SHA-256 digest:' apk-certificate.txt | tee -a apk-oauth-fingerprint.txt
           {
             echo "## Exact debug APK OAuth certificate"
             echo
