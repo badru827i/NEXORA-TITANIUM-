@@ -67,6 +67,7 @@ fun NexoraApp() {
     var showAccounts by remember { mutableStateOf(false) }
     var showTerminal by remember { mutableStateOf(false) }
     var showMcp by remember { mutableStateOf(false) }
+    val context = LocalContext.current
     val settingsPreferences = remember(context) { context.getSharedPreferences("nexora_settings", Context.MODE_PRIVATE) }
     var autoSaveMemory by remember { mutableStateOf(settingsPreferences.getBoolean("auto_save_memory", true)) }
     var autoFailover by remember { mutableStateOf(false) }
@@ -75,7 +76,6 @@ fun NexoraApp() {
     var mcpSaved by remember { mutableStateOf(false) }
     var terminalInput by remember { mutableStateOf("") }
     var terminalOutput by remember { mutableStateOf("NEXORA local utility terminal\\nType help to see supported commands.") }
-    val context = LocalContext.current
     val googleAuthManager = remember(context) { GoogleAuthManager(context) }
     val authRepository = remember(context) { AuthRepository(context) }
     var googleEmail by remember { mutableStateOf(authRepository.getActiveEmail()) }
