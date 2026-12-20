@@ -82,6 +82,7 @@ fun NexoraApp() {
     val googleProfiles = remember { mutableStateListOf<AuthRepository.GoogleProfile>().apply { addAll(authRepository.getProfiles()) } }
     var googleAuthMessage by remember { mutableStateOf("No Google profile has been added yet.") }
     var googleBusy by remember { mutableStateOf(false) }
+    var chatStatus by remember { mutableStateOf("No AI provider is connected. Connect ChatGPT, Claude or Gemini to enable live responses.") }
     val coroutineScope = rememberCoroutineScope()
     val memoryStore = remember(context) { WorkMemoryStore(context.applicationContext) }
     val projectId = "default-project"
@@ -144,14 +145,15 @@ fun NexoraApp() {
                         IconButton(onClick = {
                             if (prompt.isNotBlank()) {
                                 val userText = prompt.trim()
-                                val assistantText = "NEXORA is ready. Connect a provider account in Settings to enable live AI responses."
                                 messages.add(ChatMessage(userText, true))
-                                if (autoSaveMemory) memoryStore.saveMessage(projectId, userText, true)
-                                messages.add(ChatMessage(assistantText, false))
                                 if (autoSaveMemory) {
-                                    memoryStore.saveMessage(projectId, assistantText, false)
+                                    memoryStore.saveMessage(projectId, userText, true)
                                     val checkpoint = messages.takeLast(12).joinToString("\\n") { if (it.fromUser) "User: ${it.text}" else "AI: ${it.text}" }
                                     memoryStore.saveCheckpoint(projectId, checkpoint, messages.size)
+                                }
+                                chatStatus = when (selectedModel) {
+                                    "Auto Router" -> "Message saved. Auto Router is waiting for a connected and authorized provider."
+                                    else -> "Message saved. $selectedModel is not connected yet; no AI response was generated."
                                 }
                                 prompt = ""
                             }
@@ -207,14 +209,17 @@ fun NexoraApp() {
                         }
                     }
                 } else {
-                    LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        items(messages) { msg ->
+                    Column(Modifier.weight(1f)) {
+                        Text(chatStatus, color = Muted, fontSize = 11.sp, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp))
+                        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            items(messages) { msg ->
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = if (msg.fromUser) Arrangement.End else Arrangement.Start) {
                                 Surface(
                                     color = if (msg.fromUser) Color(0xFF29264D) else Panel,
                                     shape = RoundedCornerShape(16.dp),
                                     modifier = Modifier.fillMaxWidth(0.88f)
                                 ) { Text(msg.text, Modifier.padding(14.dp), fontSize = 14.sp) }
+                            }
                             }
                         }
                     }
