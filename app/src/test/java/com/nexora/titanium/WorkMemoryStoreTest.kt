@@ -10,7 +10,7 @@ import org.robolectric.RuntimeEnvironment
 @RunWith(RobolectricTestRunner::class)
 class WorkMemoryStoreTest {
     @Test fun persistsProjectTranscriptAttachmentsDecisionsAndCheckpoint() {
-        val context = RuntimeEnvironment.getApplication<Context>()
+        val context = RuntimeEnvironment.getApplication()
         context.deleteDatabase("nexora_work_memory.db")
         var store = WorkMemoryStore(context)
         store.saveProjectContext("project-a", "Project A", "Use concise answers", "Current summary", "Phase 2")
