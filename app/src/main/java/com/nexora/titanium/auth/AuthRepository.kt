@@ -1,6 +1,7 @@
 package com.nexora.titanium.auth
 
 import android.content.Context
+import android.util.Base64
 
 /**
  * Stores up to five Google account display profiles locally.
@@ -76,7 +77,7 @@ class AuthRepository(context: Context) {
     private fun readProfiles(): Map<String, String?> {
         val emails = preferences.getStringSet(KEY_EMAILS, emptySet()).orEmpty()
         return emails.associateWith { email ->
-            preferences.getString(nameKey(email), null)
+            preferences.getString(nameKey(email), preferences.getString(legacyNameKey(email), null))
         }
     }
 
@@ -84,7 +85,10 @@ class AuthRepository(context: Context) {
         val editor = preferences.edit().putStringSet(KEY_EMAILS, profiles.keys.toSet())
         // Remove stale display-name keys before writing the current set.
         val oldEmails = preferences.getStringSet(KEY_EMAILS, emptySet()).orEmpty()
-        (oldEmails - profiles.keys).forEach { editor.remove(nameKey(it)) }
+        (oldEmails - profiles.keys).forEach {
+            editor.remove(nameKey(it))
+            editor.remove(legacyNameKey(it))
+        }
         profiles.forEach { (email, name) ->
             if (name == null) editor.remove(nameKey(email))
             else editor.putString(nameKey(email), name)
@@ -92,5 +96,10 @@ class AuthRepository(context: Context) {
         editor.apply()
     }
 
-    private fun nameKey(email: String) = "display_name_" + email.replace(Regex("[^a-zA-Z0-9]"), "_")
+    private fun nameKey(email: String) = "display_name_v2_" + Base64.encodeToString(
+        email.toByteArray(Charsets.UTF_8), Base64.NO_WRAP or Base64.URL_SAFE
+    )
+
+    private fun legacyNameKey(email: String) =
+        "display_name_" + email.replace(Regex("[^a-zA-Z0-9]"), "_")
 }
