@@ -3,6 +3,7 @@ package com.nexora.titanium.auth
 import android.content.Context
 import androidx.credentials.CredentialManager
 import androidx.credentials.GetCredentialRequest
+import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.NoCredentialException
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
@@ -25,7 +26,6 @@ class GoogleAuthManager(context: Context) {
             "Google Web Client ID is missing or malformed in res/values/strings.xml."
         }
 
-        // First try the normal account/authorized-account chooser.
         val accountOption = GetGoogleIdOption.Builder()
             .setFilterByAuthorizedAccounts(false)
             .setServerClientId(clientId)
@@ -42,17 +42,14 @@ class GoogleAuthManager(context: Context) {
                 request = accountRequest
             )
         } catch (noCredential: NoCredentialException) {
-            // Google recommends this explicit button flow when the first
-            // credential request cannot find an eligible credential.
-            val signInOption = GetSignInWithGoogleOption.Builder(clientId).build()
-            val signInRequest = GetCredentialRequest.Builder()
-                .addCredentialOption(signInOption)
-                .build()
-
-            credentialManager.getCredential(
-                context = context,
-                request = signInRequest
-            )
+            // No eligible credential was returned. Open the explicit Google button flow.
+            getWithExplicitGoogleButton(context, clientId)
+        } catch (reauthFailed: GetCredentialCancellationException) {
+            // Some devices show the account picker but fail the silent/standard
+            // credential reauthentication with status [16]. Retry through the
+            // explicit Sign in with Google option instead of treating it as a
+            // user cancellation.
+            getWithExplicitGoogleButton(context, clientId)
         }
 
         val credential = GoogleIdTokenCredential.createFrom(result.credential.data)
@@ -60,6 +57,21 @@ class GoogleAuthManager(context: Context) {
             displayName = credential.displayName,
             email = credential.id,
             idToken = credential.idToken
+        )
+    }
+
+    private suspend fun getWithExplicitGoogleButton(
+        context: Context,
+        clientId: String
+    ): androidx.credentials.GetCredentialResponse {
+        val signInOption = GetSignInWithGoogleOption.Builder(clientId).build()
+        val signInRequest = GetCredentialRequest.Builder()
+            .addCredentialOption(signInOption)
+            .build()
+
+        return credentialManager.getCredential(
+            context = context,
+            request = signInRequest
         )
     }
 
