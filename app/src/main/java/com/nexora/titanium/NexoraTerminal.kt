@@ -73,7 +73,7 @@ fun NexoraTerminal(onClose: () -> Unit) {
             val candidate = try {
                 File(if (File(destination).isAbsolute) destination else File(currentDirectory, destination)).canonicalFile
             } catch (_: Exception) { null }
-            if (candidate != null && candidate.path.startsWith(workspace.path) && candidate.isDirectory) {
+            if (candidate != null && (candidate == workspace || candidate.path.startsWith(workspace.path + File.separator)) && candidate.isDirectory) {
                 currentDirectory = candidate
                 lines = lines + TerminalLine(input, currentDirectory.path)
             } else lines = lines + TerminalLine(input, "cd: directory not found or outside NEXORA workspace", true)
@@ -161,7 +161,7 @@ fun NexoraTerminal(onClose: () -> Unit) {
                 }
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "Commands run as NEXORA's Android app UID, not root. File access is limited to this app workspace. Android may not include Python, Node.js, Git or package managers.",
+                    "Commands run as NEXORA's app UID, not root. Built-in cd stays inside the workspace; shell commands can access other paths already readable by the app. Python, Node.js, Git and package managers are not bundled yet.",
                     color = TerminalMuted, fontSize = 9.sp
                 )
             }
