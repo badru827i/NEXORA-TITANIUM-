@@ -67,19 +67,22 @@ fun NexoraApp() {
     var showAccounts by remember { mutableStateOf(false) }
     var showTerminal by remember { mutableStateOf(false) }
     var showMcp by remember { mutableStateOf(false) }
-    var autoSaveMemory by remember { mutableStateOf(true) }
-    var autoFailover by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val settingsPreferences = remember(context) { context.getSharedPreferences("nexora_settings", Context.MODE_PRIVATE) }
+    var autoSaveMemory by remember { mutableStateOf(settingsPreferences.getBoolean("auto_save_memory", true)) }
+    var autoFailover by remember { mutableStateOf(settingsPreferences.getBoolean("auto_failover", false)) }
     var mcpName by remember { mutableStateOf("") }
     var mcpUrl by remember { mutableStateOf("") }
     var mcpSaved by remember { mutableStateOf(false) }
     var terminalInput by remember { mutableStateOf("") }
     var terminalOutput by remember { mutableStateOf("NEXORA local utility terminal\\nType help to see supported commands.") }
-    val context = LocalContext.current
     val googleAuthManager = remember(context) { GoogleAuthManager(context) }
     val authRepository = remember(context) { AuthRepository(context) }
-    var googleEmail by remember { mutableStateOf(authRepository.getEmail()) }
-    var googleAuthMessage by remember { mutableStateOf("Google sign-in is not configured yet.") }
+    var googleEmail by remember { mutableStateOf(authRepository.getActiveEmail()) }
+    val googleProfiles = remember { mutableStateListOf<AuthRepository.GoogleProfile>().apply { addAll(authRepository.getProfiles()) } }
+    var googleAuthMessage by remember { mutableStateOf("No Google profile has been added yet.") }
     var googleBusy by remember { mutableStateOf(false) }
+    var chatStatus by remember { mutableStateOf("No AI provider is connected. Connect ChatGPT, Claude or Gemini to enable live responses.") }
     val coroutineScope = rememberCoroutineScope()
     val memoryStore = remember(context) { WorkMemoryStore(context.applicationContext) }
     val projectId = "default-project"
@@ -142,13 +145,16 @@ fun NexoraApp() {
                         IconButton(onClick = {
                             if (prompt.isNotBlank()) {
                                 val userText = prompt.trim()
-                                val assistantText = "NEXORA is ready. Connect a provider account in Settings to enable live AI responses."
                                 messages.add(ChatMessage(userText, true))
-                                memoryStore.saveMessage(projectId, userText, true)
-                                messages.add(ChatMessage(assistantText, false))
-                                memoryStore.saveMessage(projectId, assistantText, false)
-                                val checkpoint = messages.takeLast(12).joinToString("\\n") { if (it.fromUser) "User: ${it.text}" else "AI: ${it.text}" }
-                                memoryStore.saveCheckpoint(projectId, checkpoint, messages.size)
+                                if (autoSaveMemory) {
+                                    memoryStore.saveMessage(projectId, userText, true)
+                                    val checkpoint = messages.takeLast(12).joinToString("\\n") { if (it.fromUser) "User: ${it.text}" else "AI: ${it.text}" }
+                                    memoryStore.saveCheckpoint(projectId, checkpoint, messages.size)
+                                }
+                                chatStatus = when (selectedModel) {
+                                    "Auto Router" -> "Message saved. Auto Router is waiting for a connected and authorized provider."
+                                    else -> "Message saved. $selectedModel is not connected yet; no AI response was generated."
+                                }
                                 prompt = ""
                             }
                         }) { Icon(Icons.Default.Send, contentDescription = "Send", tint = Violet) }
@@ -161,7 +167,7 @@ fun NexoraApp() {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("ACTIVE ENGINE", color = Muted, fontSize = 10.sp, letterSpacing = 1.5.sp)
                     Spacer(Modifier.weight(1f))
-                    Text("● SHARED MEMORY • AUTO-SAVE", color = Color(0xFF55D6A3), fontSize = 10.sp)
+                    Text(if (autoSaveMemory) "● SHARED MEMORY • AUTO-SAVE ON" else "● SHARED MEMORY • AUTO-SAVE PAUSED", color = if (autoSaveMemory) Color(0xFF55D6A3) else Muted, fontSize = 10.sp)
                 }
                 Spacer(Modifier.height(8.dp))
                 var expanded by remember { mutableStateOf(false) }
@@ -203,14 +209,17 @@ fun NexoraApp() {
                         }
                     }
                 } else {
-                    LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        items(messages) { msg ->
+                    Column(Modifier.weight(1f)) {
+                        Text(chatStatus, color = Muted, fontSize = 11.sp, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp))
+                        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            items(messages) { msg ->
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = if (msg.fromUser) Arrangement.End else Arrangement.Start) {
                                 Surface(
                                     color = if (msg.fromUser) Color(0xFF29264D) else Panel,
                                     shape = RoundedCornerShape(16.dp),
                                     modifier = Modifier.fillMaxWidth(0.88f)
                                 ) { Text(msg.text, Modifier.padding(14.dp), fontSize = 14.sp) }
+                            }
                             }
                         }
                     }
@@ -284,69 +293,67 @@ fun NexoraApp() {
                 title = { Text("Connected AI accounts") },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("Google sign-in", color = Violet, fontWeight = FontWeight.Bold)
-                        Text(
-                            googleEmail?.let { "Signed in as $it" } ?: "Not signed in",
-                            color = if (googleEmail != null) Color(0xFF55D6A3) else Muted,
-                            fontSize = 13.sp
-                        )
+                        Text("Google account profiles", color = Violet, fontWeight = FontWeight.Bold)
+                        Text("Google profiles: ${googleProfiles.size}/5", color = if (googleProfiles.isNotEmpty()) Color(0xFF55D6A3) else Muted, fontSize = 13.sp)
+                        Text(googleEmail?.let { "Active account: $it" } ?: "No active Google account", color = if (googleEmail != null) Color(0xFF55D6A3) else Muted, fontSize = 12.sp)
                         Text(googleAuthMessage, color = Muted, fontSize = 11.sp)
-                        Button(
-                            onClick = {
-                                val host = context.findActivity()
-                                if (host == null) {
-                                    googleAuthMessage = "ERROR: Activity context is unavailable. Reopen Settings and try again."
-                                    Log.e("NEXORA_AUTH", "Google sign-in click received but no Activity was found.")
-                                } else {
-                                    // Update Compose state immediately so the tap is visibly acknowledged.
-                                    googleBusy = true
-                                    googleAuthMessage = "Opening Google account picker…"
-                                    Log.i("NEXORA_AUTH", "Google sign-in button tapped; launching Credential Manager.")
-                                    coroutineScope.launch {
-                                        try {
-                                            val session = googleAuthManager.signIn(host)
-                                            authRepository.saveProfile(session)
-                                            googleEmail = session.email
-                                            googleAuthMessage = "Google account selected. ID token received; trusted server verification is still required."
-                                            Log.i("NEXORA_AUTH", "Google ID token received for ${session.email}.")
-                                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                                            googleAuthMessage = "Google sign-in was cancelled."
-                                            Log.i("NEXORA_AUTH", "Google sign-in cancelled by user.")
-                                            throw cancelled
-                                        } catch (error: Exception) {
-                                            Log.e("NEXORA_AUTH", "Google sign-in failed", error)
-                                            val detail = error.message?.takeIf { it.isNotBlank() } ?: "No error message was supplied."
-                                            googleAuthMessage = "LOGIN FAILED — ${error.javaClass.simpleName}: $detail"
-                                        } finally {
-                                            googleBusy = false
+                        Button(onClick = {
+                            val host = context.findActivity()
+                            if (googleProfiles.size >= AuthRepository.MAX_GOOGLE_ACCOUNTS) googleAuthMessage = "Maximum 5 accounts reached. Remove one first."
+                            else if (host == null) googleAuthMessage = "Activity context unavailable. Reopen Settings and try again."
+                            else {
+                                googleBusy = true
+                                googleAuthMessage = "Opening Google account picker…"
+                                coroutineScope.launch {
+                                    try {
+                                        val session = googleAuthManager.signIn(host)
+                                        if (authRepository.saveProfile(session)) {
+                                            googleProfiles.clear(); googleProfiles.addAll(authRepository.getProfiles())
+                                            googleEmail = authRepository.getActiveEmail()
+                                            googleAuthMessage = "Google profile saved. ${googleProfiles.size}/5 profiles. This stores profile details only; backend identity verification is not implemented."
+                                        } else googleAuthMessage = "Maximum 5 Google accounts reached. Remove one first."
+                                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                        googleAuthMessage = "Google sign-in was cancelled."; throw cancelled
+                                    } catch (error: Exception) {
+                                        Log.e("NEXORA_AUTH", "Google sign-in failed", error)
+                                        googleAuthMessage = when {
+                                            error.message.orEmpty().contains("[16] Account reauth failed", ignoreCase = true) ->
+                                                "GOOGLE REAUTH FAILED (16). The account picker returned, but Google did not issue a credential. Check: (1) Android OAuth client package = com.nexora.titanium, (2) SHA-1 matches the signing certificate of this installed APK, (3) Web client ID in strings.xml is the Web application client ID, and (4) your account is allowed in OAuth consent-screen test users. Update Google Play services and sign in to that Google account in Android Settings, then retry. NEXORA has not received or saved a login token."
+                                            error is androidx.credentials.exceptions.GetCredentialCancellationException ->
+                                                "Google sign-in was cancelled or authorization was interrupted. No account was saved. If you did not cancel, check the Android OAuth package/SHA-1 and Web client ID, then retry after resolving any Google account security prompt."
+                                            error is androidx.credentials.exceptions.NoCredentialException ->
+                                                "No eligible Google credential found. Add a Google account to this device, enable Google sign-in prompts, or use the explicit Google sign-in flow."
+                                            else ->
+                                                "Google sign-in failed (${error.javaClass.simpleName}): ${error.message ?: "No detail returned"}. No account was saved. Check the OAuth package, signing SHA-1 and Web client ID."
                                         }
-                                    }
+                                    } finally { googleBusy = false }
                                 }
-                            },
-                            enabled = !googleBusy,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(if (googleBusy) "Connecting…" else if (googleEmail == null) "Continue with Google" else "Use another Google account")
+                            }
+                        }, enabled = !googleBusy && googleProfiles.size < AuthRepository.MAX_GOOGLE_ACCOUNTS, modifier = Modifier.fillMaxWidth()) {
+                            Text(if (googleBusy) "Connecting…" else "＋ Add Google Account")
                         }
-                        if (googleEmail != null) {
-                            OutlinedButton(
-                                onClick = {
-                                    coroutineScope.launch {
-                                        try {
-                                            googleAuthManager.signOut()
-                                            authRepository.clearProfile()
-                                            googleEmail = null
-                                            googleAuthMessage = "Signed out."
-                                        } catch (error: Exception) {
-                                            Log.e("NEXORA_AUTH", "Google sign-out failed", error)
-                                            googleAuthMessage = "${error.javaClass.simpleName}: ${error.message ?: "Sign-out failed."}"
-                                        }
+                        Text("SAVED GOOGLE ACCOUNTS", color = Violet, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        if (googleProfiles.isEmpty()) Text("No Google accounts saved yet.", color = Muted, fontSize = 12.sp)
+                        googleProfiles.forEach { profile ->
+                            Surface(color = if (profile.email == googleEmail) Color(0xFF29264D) else Ink, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                                Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(profile.displayName ?: profile.email, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                        if (profile.displayName != null) Text(profile.email, color = Muted, fontSize = 10.sp)
+                                        Text(if (profile.email == googleEmail) "ACTIVE" else "SAVED", color = if (profile.email == googleEmail) Color(0xFF55D6A3) else Muted, fontSize = 9.sp)
                                     }
-                                },
-                                modifier = Modifier.fillMaxWidth()
-                            ) { Text("Sign out from Google") }
+                                    if (profile.email != googleEmail) TextButton(onClick = {
+                                        authRepository.setActiveAccount(profile.email); googleEmail = authRepository.getActiveEmail()
+                                        googleAuthMessage = "Active profile label switched. This does not re-authenticate Google or switch ChatGPT/Claude/Gemini accounts. Shared project chat remains unchanged."
+                                    }) { Text("Use") }
+                                    TextButton(onClick = {
+                                        authRepository.removeProfile(profile.email); googleProfiles.clear(); googleProfiles.addAll(authRepository.getProfiles())
+                                        googleEmail = authRepository.getActiveEmail(); googleAuthMessage = "Profile removed from this device. Project chat remains."
+                                    }) { Text("Remove") }
+                                }
+                            }
                         }
-                        Text("Google login is separate from ChatGPT, Claude and Gemini provider access.", color = Muted, fontSize = 12.sp)
+                        Text("Important: these are saved Google profile labels, not five active Google sessions. Switching a profile does not authenticate a provider or change its quota. ChatGPT, Claude and Gemini connections are separate.", color = Muted, fontSize = 12.sp)
                         listOf("OpenAI / ChatGPT", "Anthropic / Claude", "Google / Gemini").forEach {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(it, Modifier.weight(1f))
@@ -360,14 +367,17 @@ fun NexoraApp() {
                                 Text("Auto-save shared memory")
                                 Text("Keep chat history and checkpoints on this device", color = Muted, fontSize = 10.sp)
                             }
-                            Switch(checked = autoSaveMemory, onCheckedChange = { autoSaveMemory = it })
+                            Switch(checked = autoSaveMemory, onCheckedChange = {
+                                autoSaveMemory = it
+                                settingsPreferences.edit().putBoolean("auto_save_memory", it).apply()
+                            })
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text("Automatic account failover")
-                                Text("Requires working provider connections; not active yet", color = Muted, fontSize = 10.sp)
+                                Text(if (autoFailover) "Saved ON. Routing remains inactive until provider sign-in and quota checks work." else "Off. Enable after provider connections are configured.", color = Muted, fontSize = 10.sp)
                             }
-                            Switch(checked = autoFailover, onCheckedChange = { autoFailover = it })
+                            Switch(checked = autoFailover, onCheckedChange = { enabled -> autoFailover = enabled; settingsPreferences.edit().putBoolean("auto_failover", enabled).apply() })
                         }
                         Text("Provider API/OAuth setup is required before live requests. Never paste secrets into a public repository.", color = Muted, fontSize = 11.sp)
                     }
