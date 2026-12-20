@@ -22,9 +22,32 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
       - name: Build debug APK
         run: gradle assembleDebug
-      - name: Upload APK
+      - name: Print exact APK OAuth signing fingerprint
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          APKSIGNER="$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -type f -name apksigner 2>/dev/null | sort -V | tail -n 1)"
+          if [ -z "$APKSIGNER" ]; then
+            echo "::error::apksigner not found in Android SDK build-tools."
+            exit 1
+          fi
+          echo "Application ID: com.nexora.titanium" | tee apk-oauth-fingerprint.txt
+          echo "APK: $APK" | tee -a apk-oauth-fingerprint.txt
+          "$APKSIGNER" verify --print-certs "$APK" | tee apk-certificate.txt
+          grep -E 'certificate SHA-1 digest:|certificate SHA-256 digest:' apk-certificate.txt | tee -a apk-oauth-fingerprint.txt
+          {
+            echo "## Exact debug APK OAuth certificate"
+            echo
+            cat apk-oauth-fingerprint.txt
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload APK and OAuth fingerprint report
         uses: actions/upload-artifact@v4
         with:
           name: nexora-titanium-debug
-          path: app/build/outputs/apk/debug/*.apk
+          path: |
+            app/build/outputs/apk/debug/*.apk
+            apk-oauth-fingerprint.txt
+            apk-certificate.txt
           if-no-files-found: error
