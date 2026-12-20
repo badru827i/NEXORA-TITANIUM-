@@ -70,7 +70,7 @@ fun NexoraApp() {
     val context = LocalContext.current
     val settingsPreferences = remember(context) { context.getSharedPreferences("nexora_settings", Context.MODE_PRIVATE) }
     var autoSaveMemory by remember { mutableStateOf(settingsPreferences.getBoolean("auto_save_memory", true)) }
-    var autoFailover by remember { mutableStateOf(false) }
+    var autoFailover by remember { mutableStateOf(settingsPreferences.getBoolean("auto_failover", false)) }
     var mcpName by remember { mutableStateOf("") }
     var mcpUrl by remember { mutableStateOf("") }
     var mcpSaved by remember { mutableStateOf(false) }
@@ -165,7 +165,7 @@ fun NexoraApp() {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("ACTIVE ENGINE", color = Muted, fontSize = 10.sp, letterSpacing = 1.5.sp)
                     Spacer(Modifier.weight(1f))
-                    Text("● SHARED MEMORY • AUTO-SAVE", color = Color(0xFF55D6A3), fontSize = 10.sp)
+                    Text(if (autoSaveMemory) "● SHARED MEMORY • AUTO-SAVE ON" else "● SHARED MEMORY • AUTO-SAVE PAUSED", color = if (autoSaveMemory) Color(0xFF55D6A3) else Muted, fontSize = 10.sp)
                 }
                 Spacer(Modifier.height(8.dp))
                 var expanded by remember { mutableStateOf(false) }
@@ -311,7 +311,16 @@ fun NexoraApp() {
                                         googleAuthMessage = "Google sign-in was cancelled."; throw cancelled
                                     } catch (error: Exception) {
                                         Log.e("NEXORA_AUTH", "Google sign-in failed", error)
-                                        googleAuthMessage = "LOGIN FAILED — ${error.javaClass.simpleName}: ${error.message ?: "No error message."}"
+                                        googleAuthMessage = when {
+                                            error.message.orEmpty().contains("[16] Account reauth failed", ignoreCase = true) ->
+                                                "GOOGLE REAUTH FAILED (16). The account picker returned, but Google did not issue a credential. Check: (1) Android OAuth client package = com.nexora.titanium, (2) SHA-1 matches the signing certificate of this installed APK, (3) Web client ID in strings.xml is the Web application client ID, and (4) your account is allowed in OAuth consent-screen test users. Update Google Play services and sign in to that Google account in Android Settings, then retry. NEXORA has not received or saved a login token."
+                                            error is androidx.credentials.exceptions.GetCredentialCancellationException ->
+                                                "Google sign-in was cancelled or authorization was interrupted. No account was saved. If you did not cancel, check the Android OAuth package/SHA-1 and Web client ID, then retry after resolving any Google account security prompt."
+                                            error is androidx.credentials.exceptions.NoCredentialException ->
+                                                "No eligible Google credential found. Add a Google account to this device, enable Google sign-in prompts, or use the explicit Google sign-in flow."
+                                            else ->
+                                                "Google sign-in failed (${error.javaClass.simpleName}): ${error.message ?: "No detail returned"}. No account was saved. Check the OAuth package, signing SHA-1 and Web client ID."
+                                        }
                                     } finally { googleBusy = false }
                                 }
                             }
@@ -361,9 +370,9 @@ fun NexoraApp() {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text("Automatic account failover")
-                                Text("Requires working provider connections; not active yet", color = Muted, fontSize = 10.sp)
+                                Text(if (autoFailover) "Saved ON. Routing remains inactive until provider sign-in and quota checks work." else "Off. Enable after provider connections are configured.", color = Muted, fontSize = 10.sp)
                             }
-                            Switch(checked = autoFailover, onCheckedChange = { autoFailover = it })
+                            Switch(checked = autoFailover, onCheckedChange = { enabled -> autoFailover = enabled; settingsPreferences.edit().putBoolean("auto_failover", enabled).apply() })
                         }
                         Text("Provider API/OAuth setup is required before live requests. Never paste secrets into a public repository.", color = Muted, fontSize = 11.sp)
                     }
