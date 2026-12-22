@@ -232,10 +232,12 @@ class ChatGptOAuthManager(context: Context) {
             .setRequireSubject()
             .setExpectedIssuer(issuer)
             .setExpectedAudience(clientId)
-            .setExpectedNonce(nonce)
             .setVerificationKeyResolver(resolver)
             .build()
         val claims = consumer.processToClaims(idToken)
+        if (claims.getStringClaimValue("nonce") != nonce) {
+            throw IllegalStateException("ChatGPT ID token nonce validation failed.")
+        }
         return JSONObject()
             .put("sub", claims.subject)
             .put("email", claims.getStringClaimValue("email") ?: "")
