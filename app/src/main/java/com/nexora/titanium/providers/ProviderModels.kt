@@ -19,17 +19,23 @@ enum class ProviderType(val title: String, val defaultModel: String) {
     GEMINI("Gemini", "gemini-2.5-flash")
 }
 
+enum class ProviderAuthMode {
+    API_KEY,
+    CHATGPT_OAUTH
+}
+
 data class ProviderAccount(
     val id: String,
     val provider: ProviderType,
     val label: String,
-    val model: String
+    val model: String,
+    val authMode: ProviderAuthMode = ProviderAuthMode.API_KEY
 )
 
 /**
- * Encrypts user-supplied provider credentials with an Android Keystore AES-GCM key.
- * This protects credentials at rest; a native app is not a substitute for a trusted
- * server when an application operator needs to protect shared provider credentials.
+ * Encrypts provider API keys and OAuth token bundles with an Android Keystore AES-GCM key.
+ * Encryption protects credentials at rest. A compromised or instrumented client can still
+ * access secrets while the app is using them.
  */
 private class CredentialVault(context: Context) {
     private val preferences = context.applicationContext.getSharedPreferences(
@@ -58,7 +64,7 @@ private class CredentialVault(context: Context) {
     }
 
     fun put(accountId: String, secret: String) {
-        require(secret.isNotBlank()) { "API key cannot be empty." }
+        require(secret.isNotBlank()) { "Credential cannot be empty." }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, secretKey())
         val encrypted = cipher.doFinal(secret.toByteArray(Charsets.UTF_8))
@@ -102,12 +108,16 @@ class ProviderAccountStore(context: Context) {
                 val provider = runCatching {
                     ProviderType.valueOf(item.optString("provider"))
                 }.getOrNull() ?: continue
+                val authMode = runCatching {
+                    ProviderAuthMode.valueOf(item.optString("auth_mode"))
+                }.getOrDefault(ProviderAuthMode.API_KEY)
                 add(
                     ProviderAccount(
                         id = item.optString("id"),
                         provider = provider,
                         label = item.optString("label"),
-                        model = item.optString("model").ifBlank { provider.defaultModel }
+                        model = item.optString("model").ifBlank { provider.defaultModel },
+                        authMode = authMode
                     )
                 )
             }
@@ -116,28 +126,49 @@ class ProviderAccountStore(context: Context) {
 
     @Synchronized
     fun add(provider: ProviderType, label: String, model: String, apiKey: String): ProviderAccount {
-        val current = list()
-        require(current.size < 5) { "NEXORA supports up to five provider accounts." }
-        require(label.isNotBlank()) { "Give this account a label." }
-        require(apiKey.isNotBlank()) { "API key cannot be empty." }
-        val account = ProviderAccount(
-            id = UUID.randomUUID().toString(),
-            provider = provider,
-            label = label.trim(),
-            model = model.trim().ifBlank { provider.defaultModel }
-        )
+        val account = newAccount(provider, label, model, ProviderAuthMode.API_KEY)
         vault.put(account.id, apiKey.trim())
-        save(current + account)
+        save(list() + account)
+        return account
+    }
+
+    @Synchronized
+    fun addChatGptOAuth(label: String, model: String, sessionJson: String): ProviderAccount {
+        val account = newAccount(ProviderType.OPENAI, label, model, ProviderAuthMode.CHATGPT_OAUTH)
+        vault.put(account.id, sessionJson)
+        save(list() + account)
         return account
     }
 
     fun credential(accountId: String): String? = vault.get(accountId)
+
+    fun updateCredential(accountId: String, credential: String) {
+        require(list().any { it.id == accountId }) { "Provider account not found." }
+        vault.put(accountId, credential)
+    }
 
     @Synchronized
     fun remove(accountId: String) {
         val updated = list().filterNot { it.id == accountId }
         save(updated)
         vault.remove(accountId)
+    }
+
+    private fun newAccount(
+        provider: ProviderType,
+        label: String,
+        model: String,
+        authMode: ProviderAuthMode
+    ): ProviderAccount {
+        require(list().size < 5) { "NEXORA supports up to five provider accounts." }
+        require(label.isNotBlank()) { "Give this account a label." }
+        return ProviderAccount(
+            id = UUID.randomUUID().toString(),
+            provider = provider,
+            label = label.trim(),
+            model = model.trim().ifBlank { provider.defaultModel },
+            authMode = authMode
+        )
     }
 
     @Synchronized
@@ -150,6 +181,7 @@ class ProviderAccountStore(context: Context) {
                     .put("provider", account.provider.name)
                     .put("label", account.label)
                     .put("model", account.model)
+                    .put("auth_mode", account.authMode.name)
             )
         }
         preferences.edit().putString(accountsKey, array.toString()).apply()
