@@ -1,46 +1,52 @@
 package com.nexora.titanium
 
-import android.os.Bundle
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.os.Bundle
 import android.util.Log
-import com.nexora.titanium.auth.AuthRepository
-import com.nexora.titanium.auth.GoogleAuthManager
-import kotlinx.coroutines.launch
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AttachFile
-import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Terminal
-import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.nexora.titanium.auth.AuthRepository
+import com.nexora.titanium.auth.GoogleAuthManager
+import com.nexora.titanium.providers.ProviderAccount
+import com.nexora.titanium.providers.ProviderAccountStore
+import com.nexora.titanium.providers.ProviderApiClient
+import com.nexora.titanium.providers.ProviderApiException
+import com.nexora.titanium.providers.ProviderType
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 private val Ink = Color(0xFF090D18)
 private val Panel = Color(0xFF151C2D)
 private val Violet = Color(0xFF8B7CFF)
 private val Muted = Color(0xFF9BA8C3)
+private val Success = Color(0xFF55D6A3)
 
 data class ChatMessage(val text: String, val fromUser: Boolean)
 
-/** Resolve the hosting Activity through Compose/themed ContextWrapper layers. */
 private fun Context.findActivity(): Activity? {
     var current: Context = this
     while (current is ContextWrapper) {
@@ -62,34 +68,131 @@ class MainActivity : ComponentActivity() {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NexoraApp() {
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    val googleAuthManager = remember(context) { GoogleAuthManager(context) }
+    val authRepository = remember(context) { AuthRepository(context) }
+    val memoryStore = remember(context) { WorkMemoryStore(context.applicationContext) }
+    val accountStore = remember(context) { ProviderAccountStore(context.applicationContext) }
+    val providerClient = remember { ProviderApiClient() }
+
     var selectedModel by remember { mutableStateOf("Auto Router") }
     var prompt by remember { mutableStateOf("") }
     var showAccounts by remember { mutableStateOf(false) }
+    var showAddAccount by remember { mutableStateOf(false) }
     var showTerminal by remember { mutableStateOf(false) }
     var showMcp by remember { mutableStateOf(false) }
     var autoSaveMemory by remember { mutableStateOf(true) }
-    var autoFailover by remember { mutableStateOf(false) }
+    var autoFailover by remember { mutableStateOf(true) }
     var mcpName by remember { mutableStateOf("") }
     var mcpUrl by remember { mutableStateOf("") }
     var mcpSaved by remember { mutableStateOf(false) }
     var terminalInput by remember { mutableStateOf("") }
-    var terminalOutput by remember { mutableStateOf("NEXORA local utility terminal\\nType help to see supported commands.") }
-    val context = LocalContext.current
-    val googleAuthManager = remember(context) { GoogleAuthManager(context) }
-    val authRepository = remember(context) { AuthRepository(context) }
+    var terminalOutput by remember { mutableStateOf("NEXORA local utility terminal\nType help to see supported commands.") }
     var googleEmail by remember { mutableStateOf(authRepository.getEmail()) }
-    var googleAuthMessage by remember { mutableStateOf("Google sign-in is not configured yet.") }
+    var googleAuthMessage by remember { mutableStateOf("Google sign-in is app identity only.") }
     var googleBusy by remember { mutableStateOf(false) }
-    val coroutineScope = rememberCoroutineScope()
-    val memoryStore = remember(context) { WorkMemoryStore(context.applicationContext) }
+    var isSending by remember { mutableStateOf(false) }
+    val accounts = remember(accountStore) {
+        mutableStateListOf<ProviderAccount>().apply { addAll(accountStore.list()) }
+    }
     val projectId = "default-project"
-    val messages = remember(memoryStore) { mutableStateListOf<ChatMessage>().apply { addAll(memoryStore.loadMessages(projectId)) } }
-    val models = listOf("Auto Router", "ChatGPT", "Claude", "Gemini")
+    val messages = remember(memoryStore) {
+        mutableStateListOf<ChatMessage>().apply { addAll(memoryStore.loadMessages(projectId)) }
+    }
+
+    var selectedProvider by remember { mutableStateOf(ProviderType.OPENAI) }
+    var providerMenuExpanded by remember { mutableStateOf(false) }
+    var accountLabel by remember { mutableStateOf("") }
+    var accountModel by remember { mutableStateOf("") }
+    var providerApiKey by remember { mutableStateOf("") }
+    var accountError by remember { mutableStateOf<String?>(null) }
+
+    fun persistMessage(message: ChatMessage) {
+        messages.add(message)
+        if (autoSaveMemory) memoryStore.saveMessage(projectId, message.text, message.fromUser)
+    }
+
+    fun sendMessage() {
+        val userText = prompt.trim()
+        if (userText.isBlank() || isSending) return
+        prompt = ""
+        val userMessage = ChatMessage(userText, true)
+        persistMessage(userMessage)
+        isSending = true
+
+        coroutineScope.launch {
+            try {
+                val eligible = when (selectedModel) {
+                    "OpenAI" -> accounts.filter { it.provider == ProviderType.OPENAI }
+                    "Anthropic" -> accounts.filter { it.provider == ProviderType.ANTHROPIC }
+                    "Gemini" -> accounts.filter { it.provider == ProviderType.GEMINI }
+                    else -> accounts.toList()
+                }
+                if (eligible.isEmpty()) {
+                    persistMessage(ChatMessage("No connected provider account matches this selection. Open Accounts and add an official provider API credential.", false))
+                    return@launch
+                }
+
+                val candidates = if (autoFailover) eligible else eligible.take(1)
+                val transcript = messages.takeLast(16).joinToString("\n\n") {
+                    if (it.fromUser) "User: ${it.text}" else "Assistant: ${it.text}"
+                }
+                var answer: String? = null
+                var lastFailure: Exception? = null
+                var usedAccount: ProviderAccount? = null
+
+                for (account in candidates) {
+                    try {
+                        val key = accountStore.credential(account.id)
+                            ?: throw ProviderApiException("Credential unavailable for ${account.label}. Reconnect this account.")
+                        answer = providerClient.generate(account, key, transcript)
+                        usedAccount = account
+                        break
+                    } catch (error: Exception) {
+                        lastFailure = error
+                        val retryable = (error as? ProviderApiException)?.retryable == true ||
+                            error is java.io.IOException
+                        if (!autoFailover || !retryable) throw error
+                    }
+                }
+
+                if (answer == null) {
+                    throw lastFailure ?: ProviderApiException("No provider could complete the request.")
+                }
+                val source = usedAccount?.let { "${it.provider.title} · ${it.label} · ${it.model}" } ?: "AI provider"
+                persistMessage(ChatMessage("$source\n\n$answer", false))
+                if (autoSaveMemory) {
+                    val checkpoint = messages.takeLast(16).joinToString("\n") {
+                        if (it.fromUser) "User: ${it.text}" else "Assistant: ${it.text}"
+                    }
+                    memoryStore.saveCheckpoint(projectId, checkpoint, messages.size)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                val message = when (error) {
+                    is ProviderApiException -> {
+                        val status = error.httpCode?.let { " (HTTP $it)" }.orEmpty()
+                        "Provider request failed$status: ${error.message ?: "Unknown provider error"}"
+                    }
+                    is java.io.IOException -> "Network error: check your connection and try again."
+                    else -> "Request failed: ${error.message ?: error.javaClass.simpleName}"
+                }
+                persistMessage(ChatMessage(message, false))
+            } finally {
+                isSending = false
+            }
+        }
+    }
 
     MaterialTheme(
         colorScheme = darkColorScheme(
-            background = Ink, surface = Panel, primary = Violet,
-            onBackground = Color.White, onSurface = Color.White
+            background = Ink,
+            surface = Panel,
+            primary = Violet,
+            onBackground = Color.White,
+            onSurface = Color.White
         )
     ) {
         Scaffold(
@@ -99,14 +202,18 @@ fun NexoraApp() {
                     title = {
                         Column {
                             Text("NEXORA TITANIUM", fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
-                            Text("MULTI-AI WORKSPACE", color = Muted, fontSize = 10.sp, letterSpacing = 2.sp)
+                            Text("OFFICIAL MULTI-AI WORKSPACE", color = Muted, fontSize = 10.sp, letterSpacing = 1.5.sp)
                         }
                     },
                     actions = {
-                        IconButton(onClick = { showTerminal = true }) { Icon(Icons.Default.Terminal, contentDescription = "Terminal") }
-                        IconButton(onClick = { showMcp = true }) { Icon(Icons.Default.Extension, contentDescription = "Custom MCP") }
+                        IconButton(onClick = { showTerminal = true }) {
+                            Icon(Icons.Default.Terminal, contentDescription = "Terminal")
+                        }
+                        IconButton(onClick = { showMcp = true }) {
+                            Icon(Icons.Default.Extension, contentDescription = "MCP settings")
+                        }
                         IconButton(onClick = { showAccounts = true }) {
-                            Icon(Icons.Default.Settings, contentDescription = "Accounts")
+                            Icon(Icons.Default.Settings, contentDescription = "Accounts and settings")
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = Ink)
@@ -115,13 +222,13 @@ fun NexoraApp() {
             bottomBar = {
                 Column(Modifier.background(Ink).padding(horizontal = 14.dp, vertical = 10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedButton(onClick = { /* attachment picker planned */ }) {
-                            Icon(Icons.Default.AttachFile, null)
-                            Spacer(Modifier.width(5.dp))
-                            Text("Attach")
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        Text("Messages stay on this device", color = Muted, fontSize = 11.sp)
+                        Text(
+                            if (isSending) "Contacting provider…" else "Credentials encrypted on this device",
+                            color = Muted,
+                            fontSize = 11.sp
+                        )
+                        Spacer(Modifier.weight(1f))
+                        Text("${accounts.size}/5 ACCOUNTS", color = Violet, fontSize = 10.sp)
                     }
                     Spacer(Modifier.height(8.dp))
                     Row(
@@ -129,29 +236,26 @@ fun NexoraApp() {
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         TextField(
-                            value = prompt, onValueChange = { prompt = it },
+                            value = prompt,
+                            onValueChange = { prompt = it },
                             modifier = Modifier.weight(1f),
+                            enabled = !isSending,
                             placeholder = { Text("Message your AI team…", color = Muted) },
                             colors = TextFieldDefaults.colors(
                                 focusedContainerColor = Color.Transparent,
                                 unfocusedContainerColor = Color.Transparent,
+                                disabledContainerColor = Color.Transparent,
                                 focusedIndicatorColor = Color.Transparent,
                                 unfocusedIndicatorColor = Color.Transparent
                             )
                         )
-                        IconButton(onClick = {
-                            if (prompt.isNotBlank()) {
-                                val userText = prompt.trim()
-                                val assistantText = "NEXORA is ready. Connect a provider account in Settings to enable live AI responses."
-                                messages.add(ChatMessage(userText, true))
-                                memoryStore.saveMessage(projectId, userText, true)
-                                messages.add(ChatMessage(assistantText, false))
-                                memoryStore.saveMessage(projectId, assistantText, false)
-                                val checkpoint = messages.takeLast(12).joinToString("\\n") { if (it.fromUser) "User: ${it.text}" else "AI: ${it.text}" }
-                                memoryStore.saveCheckpoint(projectId, checkpoint, messages.size)
-                                prompt = ""
+                        IconButton(onClick = { sendMessage() }, enabled = prompt.isNotBlank() && !isSending) {
+                            if (isSending) {
+                                CircularProgressIndicator(Modifier.size(22.dp), color = Violet, strokeWidth = 2.dp)
+                            } else {
+                                Icon(Icons.Default.Send, contentDescription = "Send", tint = Violet)
                             }
-                        }) { Icon(Icons.Default.Send, contentDescription = "Send", tint = Violet) }
+                        }
                     }
                 }
             }
@@ -161,28 +265,37 @@ fun NexoraApp() {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("ACTIVE ENGINE", color = Muted, fontSize = 10.sp, letterSpacing = 1.5.sp)
                     Spacer(Modifier.weight(1f))
-                    Text("● SHARED MEMORY • AUTO-SAVE", color = Color(0xFF55D6A3), fontSize = 10.sp)
+                    Text(
+                        if (accounts.isNotEmpty()) "● ${accounts.size} PROVIDER ACCOUNT(S)" else "● NO PROVIDER CONNECTED",
+                        color = if (accounts.isNotEmpty()) Success else Muted,
+                        fontSize = 10.sp
+                    )
                 }
                 Spacer(Modifier.height(8.dp))
                 var expanded by remember { mutableStateOf(false) }
                 ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
                     OutlinedTextField(
-                        value = selectedModel, onValueChange = {}, readOnly = true,
-                        label = { Text("Choose AI") }, trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
+                        value = selectedModel,
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text("Choose AI") },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
                         modifier = Modifier.menuAnchor().fillMaxWidth(),
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = Violet, unfocusedBorderColor = Color(0xFF303B55)
+                            focusedBorderColor = Violet,
+                            unfocusedBorderColor = Color(0xFF303B55)
                         )
                     )
                     ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                        models.forEach { model ->
-                            DropdownMenuItem(text = { Text(model) }, onClick = {
-                                selectedModel = model; expanded = false
-                            })
+                        listOf("Auto Router", "OpenAI", "Anthropic", "Gemini").forEach { model ->
+                            DropdownMenuItem(
+                                text = { Text(model) },
+                                onClick = { selectedModel = model; expanded = false }
+                            )
                         }
                     }
                 }
-                Spacer(Modifier.height(18.dp))
+                Spacer(Modifier.height(14.dp))
                 if (messages.isEmpty()) {
                     Column(
                         Modifier.fillMaxWidth().weight(1f),
@@ -192,32 +305,47 @@ fun NexoraApp() {
                         Text("N", color = Violet, fontSize = 58.sp, fontWeight = FontWeight.Black)
                         Text("One chat. Multiple AI minds.", fontSize = 21.sp, fontWeight = FontWeight.SemiBold)
                         Spacer(Modifier.height(8.dp))
-                        Text("ChatGPT  •  Claude  •  Gemini", color = Muted, fontSize = 13.sp)
+                        Text("OpenAI  •  Claude  •  Gemini", color = Muted, fontSize = 13.sp)
                         Spacer(Modifier.height(20.dp))
-                        Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = Panel),
+                            shape = RoundedCornerShape(18.dp)
+                        ) {
                             Column(Modifier.padding(16.dp)) {
-                                Text("YOUR AI CONTROL CENTER", color = Violet, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                Text("OFFICIAL PROVIDER CONNECTIONS", color = Violet, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                                 Spacer(Modifier.height(6.dp))
-                                Text("Connect provider accounts to start chatting. Auto Router and account failover will activate after secure provider setup.", color = Muted, fontSize = 13.sp)
+                                Text(
+                                    "Add your own provider API credential in Accounts. NEXORA sends requests to official provider APIs; Google Sign-In remains separate.",
+                                    color = Muted,
+                                    fontSize = 13.sp
+                                )
                             }
                         }
                     }
                 } else {
-                    LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    LazyColumn(
+                        Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        contentPadding = PaddingValues(bottom = 12.dp)
+                    ) {
                         items(messages) { msg ->
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = if (msg.fromUser) Arrangement.End else Arrangement.Start) {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = if (msg.fromUser) Arrangement.End else Arrangement.Start
+                            ) {
                                 Surface(
                                     color = if (msg.fromUser) Color(0xFF29264D) else Panel,
                                     shape = RoundedCornerShape(16.dp),
-                                    modifier = Modifier.fillMaxWidth(0.88f)
-                                ) { Text(msg.text, Modifier.padding(14.dp), fontSize = 14.sp) }
+                                    modifier = Modifier.fillMaxWidth(0.92f)
+                                ) {
+                                    Text(msg.text, Modifier.padding(14.dp), fontSize = 14.sp)
+                                }
                             }
                         }
                     }
                 }
             }
         }
-
 
         if (showTerminal) {
             AlertDialog(
@@ -229,22 +357,30 @@ fun NexoraApp() {
                         Surface(color = Ink, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
                             Text(terminalOutput, Modifier.padding(12.dp), color = Color(0xFF9FE8C3), fontSize = 12.sp)
                         }
-                        OutlinedTextField(value = terminalInput, onValueChange = { terminalInput = it }, label = { Text("Command") }, singleLine = true)
-                        Button(onClick = {
-                            val command = terminalInput.trim()
-                            val result = when (command) {
-                                "help" -> "Supported: help, pwd, ls, date, whoami, clear"
-                                "pwd" -> context.filesDir.absolutePath
-                                "ls" -> context.filesDir.list()?.joinToString("\\n") ?: "(empty)"
-                                "date" -> java.time.LocalDateTime.now().toString()
-                                "whoami" -> "Android app sandbox (UID ${android.os.Process.myUid()})"
-                                "clear" -> ""
-                                else -> "Command not allowed. Utility commands only."
-                            }
-                            terminalOutput = if (command == "clear") "" else "$ $command\\n$result"
-                            terminalInput = ""
-                        }, modifier = Modifier.fillMaxWidth()) { Text("Run") }
-                        Text("Arbitrary shell execution and device-wide access are disabled for safety.", color = Muted, fontSize = 11.sp)
+                        OutlinedTextField(
+                            value = terminalInput,
+                            onValueChange = { terminalInput = it },
+                            label = { Text("Command") },
+                            singleLine = true
+                        )
+                        Button(
+                            onClick = {
+                                val command = terminalInput.trim()
+                                val result = when (command) {
+                                    "help" -> "Supported: help, pwd, ls, date, whoami, clear"
+                                    "pwd" -> context.filesDir.absolutePath
+                                    "ls" -> context.filesDir.list()?.joinToString("\n") ?: "(empty)"
+                                    "date" -> java.time.LocalDateTime.now().toString()
+                                    "whoami" -> "Android app sandbox (UID ${android.os.Process.myUid()})"
+                                    "clear" -> ""
+                                    else -> "Command not allowed. Utility commands only."
+                                }
+                                terminalOutput = if (command == "clear") "" else "$ $command\n$result"
+                                terminalInput = ""
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Run") }
+                        Text("Arbitrary shell execution and device-wide access are disabled.", color = Muted, fontSize = 11.sp)
                     }
                 },
                 confirmButton = { TextButton(onClick = { showTerminal = false }) { Text("Close") } },
@@ -258,19 +394,22 @@ fun NexoraApp() {
                 title = { Text("Custom MCP Server") },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("Save a custom MCP endpoint. Live connection and tool discovery are not implemented yet.", color = Muted, fontSize = 12.sp)
+                        Text("Endpoint configuration is saved locally. Live MCP transport, discovery and tool execution are a separate pending module.", color = Muted, fontSize = 12.sp)
                         OutlinedTextField(value = mcpName, onValueChange = { mcpName = it }, label = { Text("Server name") }, singleLine = true)
-                        OutlinedTextField(value = mcpUrl, onValueChange = { mcpUrl = it }, label = { Text("MCP endpoint URL") }, singleLine = true)
-                        Text(if (mcpSaved) "Configuration saved on this device" else "No custom server saved", color = if (mcpSaved) Color(0xFF55D6A3) else Muted, fontSize = 11.sp)
-                        Button(onClick = {
-                            if (mcpName.isNotBlank() && (mcpUrl.startsWith("https://") || mcpUrl.startsWith("http://"))) {
-                                context.getSharedPreferences("nexora_mcp", android.content.Context.MODE_PRIVATE).edit()
-                                    .putString("server_name", mcpName.trim())
-                                    .putString("server_url", mcpUrl.trim()).apply()
-                                mcpSaved = true
-                            }
-                        }, modifier = Modifier.fillMaxWidth()) { Text("Save MCP Configuration") }
-                        Text("Only add servers you trust. Do not put access tokens in the URL.", color = Muted, fontSize = 11.sp)
+                        OutlinedTextField(value = mcpUrl, onValueChange = { mcpUrl = it }, label = { Text("HTTPS MCP endpoint URL") }, singleLine = true)
+                        Text(if (mcpSaved) "Configuration saved on this device" else "No custom server saved", color = if (mcpSaved) Success else Muted, fontSize = 11.sp)
+                        Button(
+                            onClick = {
+                                if (mcpName.isNotBlank() && mcpUrl.startsWith("https://")) {
+                                    context.getSharedPreferences("nexora_mcp", Context.MODE_PRIVATE).edit()
+                                        .putString("server_name", mcpName.trim())
+                                        .putString("server_url", mcpUrl.trim()).apply()
+                                    mcpSaved = true
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Save MCP Configuration") }
+                        Text("Only add servers you trust. Never put access tokens in the URL.", color = Muted, fontSize = 11.sp)
                     }
                 },
                 confirmButton = { TextButton(onClick = { showMcp = false }) { Text("Close") } },
@@ -281,13 +420,45 @@ fun NexoraApp() {
         if (showAccounts) {
             AlertDialog(
                 onDismissRequest = { showAccounts = false },
-                title = { Text("Connected AI accounts") },
+                title = { Text("Accounts & provider connections") },
                 text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("Google sign-in", color = Violet, fontWeight = FontWeight.Bold)
+                    Column(
+                        Modifier.fillMaxWidth().heightIn(max = 520.dp).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text("PROVIDER ACCOUNTS · ${accounts.size}/5", color = Violet, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                        if (accounts.isEmpty()) {
+                            Text("No provider account connected yet.", color = Muted, fontSize = 13.sp)
+                        }
+                        accounts.forEach { account ->
+                            Card(colors = CardDefaults.cardColors(containerColor = Ink)) {
+                                Row(
+                                    Modifier.fillMaxWidth().padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(account.label, fontWeight = FontWeight.SemiBold)
+                                        Text("${account.provider.title} · ${account.model}", color = Muted, fontSize = 11.sp)
+                                        Text("Credential protected by Android Keystore", color = Success, fontSize = 10.sp)
+                                    }
+                                    TextButton(onClick = {
+                                        accountStore.remove(account.id)
+                                        accounts.removeAll { it.id == account.id }
+                                    }) { Text("Remove", color = Color(0xFFFF7B86)) }
+                                }
+                            }
+                        }
+                        Button(
+                            onClick = { showAddAccount = true; accountError = null },
+                            enabled = accounts.size < 5,
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text(if (accounts.size < 5) "Add provider account" else "Five account limit reached") }
+
+                        Divider(color = Color(0xFF303B55))
+                        Text("GOOGLE APP SIGN-IN", color = Violet, fontWeight = FontWeight.Bold, fontSize = 11.sp)
                         Text(
                             googleEmail?.let { "Signed in as $it" } ?: "Not signed in",
-                            color = if (googleEmail != null) Color(0xFF55D6A3) else Muted,
+                            color = if (googleEmail != null) Success else Muted,
                             fontSize = 13.sp
                         )
                         Text(googleAuthMessage, color = Muted, fontSize = 11.sp)
@@ -295,28 +466,22 @@ fun NexoraApp() {
                             onClick = {
                                 val host = context.findActivity()
                                 if (host == null) {
-                                    googleAuthMessage = "ERROR: Activity context is unavailable. Reopen Settings and try again."
-                                    Log.e("NEXORA_AUTH", "Google sign-in click received but no Activity was found.")
+                                    googleAuthMessage = "Activity context is unavailable."
                                 } else {
-                                    // Update Compose state immediately so the tap is visibly acknowledged.
                                     googleBusy = true
                                     googleAuthMessage = "Opening Google account picker…"
-                                    Log.i("NEXORA_AUTH", "Google sign-in button tapped; launching Credential Manager.")
                                     coroutineScope.launch {
                                         try {
                                             val session = googleAuthManager.signIn(host)
                                             authRepository.saveProfile(session)
                                             googleEmail = session.email
-                                            googleAuthMessage = "Google account selected. ID token received; trusted server verification is still required."
-                                            Log.i("NEXORA_AUTH", "Google ID token received for ${session.email}.")
-                                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                                            googleAuthMessage = "Google sign-in was cancelled."
-                                            Log.i("NEXORA_AUTH", "Google sign-in cancelled by user.")
+                                            googleAuthMessage = "Google app sign-in succeeded. This does not connect AI providers."
+                                        } catch (cancelled: CancellationException) {
+                                            googleAuthMessage = "Google sign-in cancelled."
                                             throw cancelled
                                         } catch (error: Exception) {
                                             Log.e("NEXORA_AUTH", "Google sign-in failed", error)
-                                            val detail = error.message?.takeIf { it.isNotBlank() } ?: "No error message was supplied."
-                                            googleAuthMessage = "LOGIN FAILED — ${error.javaClass.simpleName}: $detail"
+                                            googleAuthMessage = "Google sign-in failed: ${error.message ?: error.javaClass.simpleName}"
                                         } finally {
                                             googleBusy = false
                                         }
@@ -325,54 +490,117 @@ fun NexoraApp() {
                             },
                             enabled = !googleBusy,
                             modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(if (googleBusy) "Connecting…" else if (googleEmail == null) "Continue with Google" else "Use another Google account")
-                        }
-                        if (googleEmail != null) {
-                            OutlinedButton(
-                                onClick = {
-                                    coroutineScope.launch {
-                                        try {
-                                            googleAuthManager.signOut()
-                                            authRepository.clearProfile()
-                                            googleEmail = null
-                                            googleAuthMessage = "Signed out."
-                                        } catch (error: Exception) {
-                                            Log.e("NEXORA_AUTH", "Google sign-out failed", error)
-                                            googleAuthMessage = "${error.javaClass.simpleName}: ${error.message ?: "Sign-out failed."}"
-                                        }
-                                    }
-                                },
-                                modifier = Modifier.fillMaxWidth()
-                            ) { Text("Sign out from Google") }
-                        }
-                        Text("Google login is separate from ChatGPT, Claude and Gemini provider access.", color = Muted, fontSize = 12.sp)
-                        listOf("OpenAI / ChatGPT", "Anthropic / Claude", "Google / Gemini").forEach {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(it, Modifier.weight(1f))
-                                Text("Not connected", color = Muted, fontSize = 11.sp)
-                            }
-                        }
+                        ) { Text(if (googleBusy) "Connecting…" else "Continue with Google") }
+                        Text("Google login is only the NEXORA app identity. OpenAI, Anthropic and Gemini require their own provider credentials.", color = Muted, fontSize = 11.sp)
+
                         Divider(color = Color(0xFF303B55))
-                        Text("APP SETTINGS", color = Violet, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                        Text("WORKSPACE SETTINGS", color = Violet, fontWeight = FontWeight.Bold, fontSize = 11.sp)
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text("Auto-save shared memory")
-                                Text("Keep chat history and checkpoints on this device", color = Muted, fontSize = 10.sp)
+                                Text("Save chat history and checkpoints locally", color = Muted, fontSize = 10.sp)
                             }
                             Switch(checked = autoSaveMemory, onCheckedChange = { autoSaveMemory = it })
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
-                                Text("Automatic account failover")
-                                Text("Requires working provider connections; not active yet", color = Muted, fontSize = 10.sp)
+                                Text("Retry / account failover")
+                                Text("Retry only network, rate-limit and server errors", color = Muted, fontSize = 10.sp)
                             }
                             Switch(checked = autoFailover, onCheckedChange = { autoFailover = it })
                         }
-                        Text("Provider API/OAuth setup is required before live requests. Never paste secrets into a public repository.", color = Muted, fontSize = 11.sp)
+                        Text("API usage and billing are separate from consumer ChatGPT or Claude subscriptions. Credentials are encrypted at rest but a compromised device can still expose app-held secrets.", color = Muted, fontSize = 11.sp)
                     }
                 },
                 confirmButton = { TextButton(onClick = { showAccounts = false }) { Text("Close") } },
+                containerColor = Panel
+            )
+        }
+
+        if (showAddAccount) {
+            AlertDialog(
+                onDismissRequest = { showAddAccount = false; providerApiKey = "" },
+                title = { Text("Connect official provider API") },
+                text = {
+                    Column(
+                        Modifier.fillMaxWidth().heightIn(max = 500.dp).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        ExposedDropdownMenuBox(
+                            expanded = providerMenuExpanded,
+                            onExpandedChange = { providerMenuExpanded = it }
+                        ) {
+                            OutlinedTextField(
+                                value = selectedProvider.title,
+                                onValueChange = {},
+                                readOnly = true,
+                                label = { Text("Provider") },
+                                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(providerMenuExpanded) },
+                                modifier = Modifier.menuAnchor().fillMaxWidth()
+                            )
+                            ExposedDropdownMenu(
+                                expanded = providerMenuExpanded,
+                                onDismissRequest = { providerMenuExpanded = false }
+                            ) {
+                                ProviderType.entries.forEach { provider ->
+                                    DropdownMenuItem(
+                                        text = { Text(provider.title) },
+                                        onClick = {
+                                            selectedProvider = provider
+                                            accountModel = provider.defaultModel
+                                            providerMenuExpanded = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                        OutlinedTextField(
+                            value = accountLabel,
+                            onValueChange = { accountLabel = it },
+                            label = { Text("Account label") },
+                            placeholder = { Text("e.g. OpenAI Personal") },
+                            singleLine = true
+                        )
+                        OutlinedTextField(
+                            value = accountModel.ifBlank { selectedProvider.defaultModel },
+                            onValueChange = { accountModel = it },
+                            label = { Text("Model ID") },
+                            singleLine = true
+                        )
+                        OutlinedTextField(
+                            value = providerApiKey,
+                            onValueChange = { providerApiKey = it },
+                            label = { Text("Provider API key") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            singleLine = true
+                        )
+                        accountError?.let { Text(it, color = Color(0xFFFF7B86), fontSize = 12.sp) }
+                        Text("The key is encrypted with Android Keystore and is not written to the repository. For a public multi-user service, use a trusted backend or provider-approved delegated OAuth.", color = Muted, fontSize = 11.sp)
+                    }
+                },
+                confirmButton = {
+                    Button(onClick = {
+                        try {
+                            val account = accountStore.add(
+                                selectedProvider,
+                                accountLabel.ifBlank { selectedProvider.title },
+                                accountModel.ifBlank { selectedProvider.defaultModel },
+                                providerApiKey
+                            )
+                            accounts.add(account)
+                            accountLabel = ""
+                            accountModel = ""
+                            providerApiKey = ""
+                            accountError = null
+                            showAddAccount = false
+                        } catch (error: Exception) {
+                            accountError = error.message ?: "Could not save provider account."
+                        }
+                    }) { Text("Save securely") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showAddAccount = false; providerApiKey = ""; accountError = null }) { Text("Cancel") }
+                },
                 containerColor = Panel
             )
         }
