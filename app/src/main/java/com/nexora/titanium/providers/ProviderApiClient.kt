@@ -8,7 +8,6 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.IOException
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
@@ -32,78 +31,58 @@ class ProviderApiClient {
         conversationContext: String
     ): String = withContext(Dispatchers.IO) {
         if (apiKey.isBlank()) throw ProviderApiException("This account has no saved credential.")
-        val body = when (account.provider) {
-            ProviderType.OPENAI -> openAiRequest(account.model, conversationContext)
-            ProviderType.ANTHROPIC -> anthropicRequest(account.model, conversationContext)
-            ProviderType.GEMINI -> geminiRequest(account.model, conversationContext)
-        }
-        execute(account.provider, apiKey, body)
-    }
-
-    private fun openAiRequest(model: String, prompt: String): Request {
-        val payload = JSONObject()
-            .put("model", model)
-            .put("input", prompt)
-            .put("store", false)
-        return Request.Builder()
-            .url("https://api.openai.com/v1/responses")
-            .header("Authorization", "Bearer __API_KEY__")
-            .post(payload.toString().toRequestBody("application/json".toMediaType()))
-            .build()
-    }
-
-    private fun anthropicRequest(model: String, prompt: String): Request {
-        val payload = JSONObject()
-            .put("model", model)
-            .put("max_tokens", 1200)
-            .put("messages", JSONArray().put(
-                JSONObject().put("role", "user").put("content", prompt)
-            ))
-        return Request.Builder()
-            .url("https://api.anthropic.com/v1/messages")
-            .header("x-api-key", "__API_KEY__")
-            .header("anthropic-version", "2023-06-01")
-            .post(payload.toString().toRequestBody("application/json".toMediaType()))
-            .build()
-    }
-
-    private fun geminiRequest(model: String, prompt: String): Request {
-        val safeModel = URLEncoder.encode(model, Charsets.UTF_8.name())
-        val payload = JSONObject().put(
-            "contents",
-            JSONArray().put(
-                JSONObject().put(
-                    "parts",
-                    JSONArray().put(JSONObject().put("text", prompt))
+        val json = when (account.provider) {
+            ProviderType.OPENAI -> JSONObject()
+                .put("model", account.model)
+                .put("input", conversationContext)
+                .put("store", false)
+            ProviderType.ANTHROPIC -> JSONObject()
+                .put("model", account.model)
+                .put("max_tokens", 1200)
+                .put("messages", JSONArray().put(
+                    JSONObject().put("role", "user").put("content", conversationContext)
+                ))
+            ProviderType.GEMINI -> JSONObject().put(
+                "contents",
+                JSONArray().put(
+                    JSONObject().put(
+                        "parts",
+                        JSONArray().put(JSONObject().put("text", conversationContext))
+                    )
                 )
             )
-        )
-        return Request.Builder()
-            .url("https://generativelanguage.googleapis.com/v1beta/models/$safeModel:generateContent")
-            .header("x-goog-api-key", "__API_KEY__")
-            .post(payload.toString().toRequestBody("application/json".toMediaType()))
-            .build()
-    }
-
-    private fun execute(provider: ProviderType, apiKey: String, template: Request): String {
-        val request = template.newBuilder()
-            .header("Authorization", template.header("Authorization")?.replace("__API_KEY__", apiKey) ?: "")
-            .header("x-api-key", template.header("x-api-key")?.replace("__API_KEY__", apiKey) ?: "")
-            .header("x-goog-api-key", template.header("x-goog-api-key")?.replace("__API_KEY__", apiKey) ?: "")
-            .build()
-
+        }
+        val requestBody = json.toString().toRequestBody("application/json".toMediaType())
+        val builder = when (account.provider) {
+            ProviderType.OPENAI -> Request.Builder()
+                .url("https://api.openai.com/v1/responses")
+                .header("Authorization", "Bearer $apiKey")
+            ProviderType.ANTHROPIC -> Request.Builder()
+                .url("https://api.anthropic.com/v1/messages")
+                .header("x-api-key", apiKey)
+                .header("anthropic-version", "2023-06-01")
+            ProviderType.GEMINI -> {
+                val safeModel = URLEncoder.encode(account.model, Charsets.UTF_8.name())
+                Request.Builder()
+                    .url("https://generativelanguage.googleapis.com/v1beta/models/$safeModel:generateContent")
+                    .header("x-goog-api-key", apiKey)
+            }
+        }
+        val request = builder.post(requestBody).build()
         http.newCall(request).execute().use { response ->
             val raw = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
                 val detail = runCatching {
-                    JSONObject(raw).optJSONObject("error")?.optString("message")
-                        ?: JSONObject(raw).optString("message")
+                    val error = JSONObject(raw)
+                    error.optJSONObject("error")?.optString("message")
+                        ?.takeIf { !it.isNullOrBlank() }
+                        ?: error.optString("message")
                 }.getOrNull().orEmpty()
                 val retryable = response.code == 408 || response.code == 429 || response.code >= 500
                 val safeDetail = detail.take(240).ifBlank { "Provider returned HTTP ${response.code}." }
                 throw ProviderApiException(safeDetail, response.code, retryable)
             }
-            return parseResponse(provider, raw)
+            parseResponse(account.provider, raw)
         }
     }
 
@@ -118,9 +97,7 @@ class ProviderApiClient {
                             val content = output.optJSONObject(i)?.optJSONArray("content") ?: continue
                             for (j in 0 until content.length()) {
                                 val item = content.optJSONObject(j) ?: continue
-                                if (item.optString("type") == "output_text") {
-                                    append(item.optString("text"))
-                                }
+                                if (item.optString("type") == "output_text") append(item.optString("text"))
                             }
                         }
                     }
@@ -140,9 +117,13 @@ class ProviderApiClient {
                     ?.optJSONObject(0)
                     ?.optJSONObject("content")
                     ?.optJSONArray("parts")
-                    ?.optJSONObject(0)
-                    ?.optString("text")
-                    .orEmpty()
+                    ?.let { parts ->
+                        buildString {
+                            for (i in 0 until parts.length()) {
+                                append(parts.optJSONObject(i)?.optString("text").orEmpty())
+                            }
+                        }
+                    }.orEmpty()
             }
         }
         if (text.isBlank()) throw ProviderApiException("Provider returned no readable text.")
