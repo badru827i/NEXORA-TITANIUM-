@@ -307,6 +307,12 @@ class WorkMemoryStore(context: Context) : SQLiteOpenHelper(
         )
     }
 
+    fun getProjectInstructions(projectId: String): String =
+        readableDatabase.query(
+            "projects", arrayOf("instructions"), "id = ?",
+            arrayOf(projectId), null, null, null
+        ).use { cursor -> if (cursor.moveToFirst()) cursor.getString(0).orEmpty() else "" }
+
     fun createConversation(projectId: String, title: String): WorkspaceConversation {
         val now = System.currentTimeMillis()
         val id = UUID.randomUUID().toString()
