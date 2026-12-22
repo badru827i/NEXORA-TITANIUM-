@@ -113,9 +113,18 @@ fun NexoraApp() {
     var accountNotice by remember { mutableStateOf<String?>(null) }
     var chatGptBusy by remember { mutableStateOf(false) }
 
-    fun persistMessage(message: ChatMessage) {
+    fun persistMessage(
+        message: ChatMessage,
+        providerId: String? = null,
+        accountId: String? = null
+    ) {
         messages.add(message)
-        if (autoSaveMemory) memoryStore.saveMessage(projectId, message.text, message.fromUser)
+        if (autoSaveMemory) {
+            memoryStore.saveMessage(
+                projectId, message.text, message.fromUser,
+                providerId = providerId, accountId = accountId
+            )
+        }
     }
 
     fun sendMessage() {
@@ -135,17 +144,31 @@ fun NexoraApp() {
                     else -> accounts.toList()
                 }
                 if (eligible.isEmpty()) {
-                    persistMessage(ChatMessage("No connected provider account matches this selection. Open Accounts and add an official provider API credential.", false))
+                    memoryStore.recordRoutingEvent(
+                        projectId, null, selectedModel, null, null,
+                        "No eligible connected account", "no_route"
+                    )
+                    persistMessage(ChatMessage("No connected provider account matches this selection. Open Accounts and connect an official provider account.", false))
                     return@launch
                 }
 
                 val candidates = if (autoFailover) eligible else eligible.take(1)
-                val transcript = messages.takeLast(16).joinToString("\n\n") {
-                    if (it.fromUser) "User: ${it.text}" else "Assistant: ${it.text}"
+                val projectInstructions = memoryStore.getProjectInstructions(projectId).trim()
+                val transcript = buildString {
+                    if (projectInstructions.isNotBlank()) {
+                        append("Project instructions:\n")
+                        append(projectInstructions)
+                        append("\n\n")
+                    }
+                    append("Recent conversation:\n")
+                    append(messages.takeLast(16).joinToString("\n\n") {
+                        if (it.fromUser) "User: ${it.text}" else "Assistant: ${it.text}"
+                    })
                 }
                 var answer: String? = null
                 var lastFailure: Exception? = null
                 var usedAccount: ProviderAccount? = null
+                var fallbackUsed = false
 
                 for (account in candidates) {
                     try {
@@ -166,6 +189,7 @@ fun NexoraApp() {
                         val retryable = (error as? ProviderApiException)?.retryable == true ||
                             error is java.io.IOException
                         if (!autoFailover || !retryable) throw error
+                        fallbackUsed = true
                     }
                 }
 
@@ -173,7 +197,17 @@ fun NexoraApp() {
                     throw lastFailure ?: ProviderApiException("No provider could complete the request.")
                 }
                 val source = usedAccount?.let { "${it.provider.title} · ${it.label} · ${it.model}" } ?: "AI provider"
-                persistMessage(ChatMessage("$source\n\n$answer", false))
+                memoryStore.recordRoutingEvent(
+                    projectId, null, selectedModel, usedAccount?.provider?.title,
+                    usedAccount?.label,
+                    if (fallbackUsed) "Fallback after retryable provider failure" else "Selected by current routing order",
+                    "success"
+                )
+                persistMessage(
+                    ChatMessage("$source\n\n$answer", false),
+                    usedAccount?.provider?.name,
+                    usedAccount?.id
+                )
                 if (autoSaveMemory) {
                     val checkpoint = messages.takeLast(16).joinToString("\n") {
                         if (it.fromUser) "User: ${it.text}" else "Assistant: ${it.text}"
@@ -191,6 +225,10 @@ fun NexoraApp() {
                     is java.io.IOException -> "Network error: check your connection and try again."
                     else -> "Request failed: ${error.message ?: error.javaClass.simpleName}"
                 }
+                memoryStore.recordRoutingEvent(
+                    projectId, null, selectedModel, null, null,
+                    message.take(200), "failed"
+                )
                 persistMessage(ChatMessage(message, false))
             } finally {
                 isSending = false
