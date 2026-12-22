@@ -15,6 +15,7 @@ Implemented in this branch:
 - Provider API keys and ChatGPT OAuth token bundles encrypted at rest using an AES-GCM key generated in Android Keystore.
 - ChatGPT OAuth PKCE loopback callback, state/nonce checks, JWKS-backed ID-token validation, scope enforcement, refresh-token renewal and session revocation.
 - Chat composer calls a selected provider account and stores provider-labelled responses in local SQLite chat history.
+- SQLite v2 workspace schema for projects, conversations, instructions, message metadata, checkpoint history, project-file references and routing events; v1 chat/checkpoint data is migrated.
 - Retryable failure classification for network errors, HTTP 408, HTTP 429 and provider 5xx responses.
 - Local restricted utility terminal and local MCP endpoint configuration form.
 - GitHub Actions debug APK build.
