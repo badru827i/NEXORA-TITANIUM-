@@ -8,6 +8,46 @@ on:
   workflow_dispatch:
 
 jobs:
+  validate-prototype:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Validate HTML structure and embedded JavaScript
+        run: |
+          python3 - <<'PY'
+          from html.parser import HTMLParser
+          from pathlib import Path
+          import re
+
+          path = Path("docs/prototype/index.html")
+          html = path.read_text(encoding="utf-8")
+
+          class Audit(HTMLParser):
+              def __init__(self):
+                  super().__init__()
+                  self.ids = []
+                  self.scripts = 0
+              def handle_starttag(self, tag, attrs):
+                  attrs = dict(attrs)
+                  if "id" in attrs:
+                      self.ids.append(attrs["id"])
+                  if tag == "script":
+                      self.scripts += 1
+
+          audit = Audit()
+          audit.feed(html)
+          duplicates = sorted({item for item in audit.ids if audit.ids.count(item) > 1})
+          if duplicates:
+              raise SystemExit(f"Duplicate HTML IDs: {duplicates}")
+          scripts = re.findall(r"<script>(.*?)</script>", html, re.S)
+          if not scripts:
+              raise SystemExit("No inline prototype script found")
+          Path("/tmp/nexora-prototype.js").write_text("\\n".join(scripts), encoding="utf-8")
+          print(f"HTML parsed; {len(audit.ids)} unique IDs; {len(scripts)} inline script(s)")
+          PY
+          node --check /tmp/nexora-prototype.js
+
   build:
     runs-on: ubuntu-latest
     steps:
