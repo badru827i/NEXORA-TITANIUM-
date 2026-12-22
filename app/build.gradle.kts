@@ -38,5 +38,6 @@ dependencies {
     implementation("androidx.credentials:credentials-play-services-auth:1.5.0")
     implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("org.bitbucket.b_c:jose4j:0.9.6")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
