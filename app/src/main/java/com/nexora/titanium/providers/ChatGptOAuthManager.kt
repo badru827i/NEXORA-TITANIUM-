@@ -130,13 +130,13 @@ class ChatGptOAuthManager(context: Context) {
                 throw IllegalStateException("ChatGPT registration did not return an authorization code and issued client ID.")
             }
 
-            val token = exchangeCode(code, verifier, redirectUri, issuedClientId)
+            val token = withContext(Dispatchers.IO) { exchangeCode(code, verifier, redirectUri, issuedClientId) }
             val idToken = token.getString("id_token")
             val scopes = token.optString("scope")
             if (!scopes.split(" ").contains("chatgpt.tokens.use.direct")) {
                 throw IllegalStateException("ChatGPT plan-use permission was not granted. Reconnect and approve the requested access.")
             }
-            val identity = validateIdToken(idToken, issuedClientId, nonce)
+            val identity = withContext(Dispatchers.IO) { validateIdToken(idToken, issuedClientId, nonce) }
             val expiresIn = token.optLong("expires_in", 3600L)
             ChatGptSession(
                 email = identity.optString("email").ifBlank { "ChatGPT account" },
