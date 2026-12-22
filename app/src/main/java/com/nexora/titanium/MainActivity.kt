@@ -35,6 +35,8 @@ import com.nexora.titanium.providers.ProviderAccount
 import com.nexora.titanium.providers.ProviderAccountStore
 import com.nexora.titanium.providers.ProviderApiClient
 import com.nexora.titanium.providers.ProviderApiException
+import com.nexora.titanium.providers.ProviderAuthMode
+import com.nexora.titanium.providers.ChatGptOAuthManager
 import com.nexora.titanium.providers.ProviderType
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -75,6 +77,7 @@ fun NexoraApp() {
     val memoryStore = remember(context) { WorkMemoryStore(context.applicationContext) }
     val accountStore = remember(context) { ProviderAccountStore(context.applicationContext) }
     val providerClient = remember { ProviderApiClient() }
+    val chatGptOAuthManager = remember(context) { ChatGptOAuthManager(context.applicationContext) }
 
     var selectedModel by remember { mutableStateOf("Auto Router") }
     var prompt by remember { mutableStateOf("") }
@@ -107,6 +110,7 @@ fun NexoraApp() {
     var accountModel by remember { mutableStateOf("") }
     var providerApiKey by remember { mutableStateOf("") }
     var accountError by remember { mutableStateOf<String?>(null) }
+    var chatGptBusy by remember { mutableStateOf(false) }
 
     fun persistMessage(message: ChatMessage) {
         messages.add(message)
@@ -144,9 +148,16 @@ fun NexoraApp() {
 
                 for (account in candidates) {
                     try {
-                        val key = accountStore.credential(account.id)
+                        var credential = accountStore.credential(account.id)
                             ?: throw ProviderApiException("Credential unavailable for ${account.label}. Reconnect this account.")
-                        answer = providerClient.generate(account, key, transcript)
+                        val useChatGptOAuth = account.authMode == ProviderAuthMode.CHATGPT_OAUTH
+                        if (useChatGptOAuth) {
+                            val refreshed = chatGptOAuthManager.refreshIfNeeded(credential)
+                            val refreshedJson = refreshed.toJson()
+                            if (refreshedJson != credential) accountStore.updateCredential(account.id, refreshedJson)
+                            credential = refreshed.accessToken
+                        }
+                        answer = providerClient.generate(account, credential, transcript, useChatGptOAuth)
                         usedAccount = account
                         break
                     } catch (error: Exception) {
@@ -439,7 +450,8 @@ fun NexoraApp() {
                                     Column(Modifier.weight(1f)) {
                                         Text(account.label, fontWeight = FontWeight.SemiBold)
                                         Text("${account.provider.title} · ${account.model}", color = Muted, fontSize = 11.sp)
-                                        Text("Credential protected by Android Keystore", color = Success, fontSize = 10.sp)
+                                        Text(if (account.authMode == ProviderAuthMode.CHATGPT_OAUTH) "ChatGPT plan OAuth" else "Provider API key", color = Success, fontSize = 10.sp)
+                                        Text("Credential protected by Android Keystore", color = Muted, fontSize = 10.sp)
                                     }
                                     TextButton(onClick = {
                                         accountStore.remove(account.id)
@@ -567,6 +579,44 @@ fun NexoraApp() {
                             label = { Text("Model ID") },
                             singleLine = true
                         )
+                        if (selectedProvider == ProviderType.OPENAI) {
+                            Button(
+                                onClick = {
+                                    val host = context.findActivity()
+                                    if (host == null) {
+                                        accountError = "Could not open the system browser from this screen."
+                                    } else {
+                                        chatGptBusy = true
+                                        accountError = null
+                                        coroutineScope.launch {
+                                            try {
+                                                val session = chatGptOAuthManager.signIn(host)
+                                                val account = accountStore.addChatGptOAuth(
+                                                    accountLabel.ifBlank { session.email },
+                                                    accountModel.ifBlank { "gpt-6.2-sol" },
+                                                    session.toJson()
+                                                )
+                                                accounts.add(account)
+                                                accountLabel = ""
+                                                accountModel = ""
+                                                providerApiKey = ""
+                                                showAddAccount = false
+                                            } catch (cancelled: CancellationException) {
+                                                throw cancelled
+                                            } catch (error: Exception) {
+                                                accountError = "ChatGPT sign-in failed: ${error.message ?: error.javaClass.simpleName}"
+                                            } finally {
+                                                chatGptBusy = false
+                                            }
+                                        }
+                                    }
+                                },
+                                enabled = !chatGptBusy && accounts.size < 5,
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text(if (chatGptBusy) "Waiting for ChatGPT authorization…" else "Continue with ChatGPT (OAuth)") }
+                            Text("For eligible open-source local apps. This uses the user's ChatGPT plan through OpenAI's documented OAuth flow; usage limits are shared with other apps.", color = Muted, fontSize = 11.sp)
+                            Text("Or connect an OpenAI API key separately:", color = Muted, fontSize = 12.sp)
+                        }
                         OutlinedTextField(
                             value = providerApiKey,
                             onValueChange = { providerApiKey = it },
