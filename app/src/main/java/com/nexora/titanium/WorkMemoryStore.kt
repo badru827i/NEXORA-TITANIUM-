@@ -88,6 +88,9 @@ class WorkMemoryStore(context: Context) : SQLiteOpenHelper(
             db.rawQuery("SELECT DISTINCT project_id FROM messages", null).use { cursor ->
                 while (cursor.moveToNext()) projectIds += cursor.getString(0)
             }
+            db.rawQuery("SELECT DISTINCT project_id FROM checkpoints", null).use { cursor ->
+                while (cursor.moveToNext()) projectIds += cursor.getString(0)
+            }
             if (projectIds.isEmpty()) projectIds += DEFAULT_PROJECT_ID
             val now = System.currentTimeMillis()
             projectIds.distinct().forEach { projectId ->
