@@ -27,15 +27,17 @@ class ProviderApiClient {
 
     suspend fun generate(
         account: ProviderAccount,
-        apiKey: String,
-        conversationContext: String
+        credential: String,
+        conversationContext: String,
+        chatGptPlanOAuth: Boolean = false
     ): String = withContext(Dispatchers.IO) {
-        if (apiKey.isBlank()) throw ProviderApiException("This account has no saved credential.")
+        if (credential.isBlank()) throw ProviderApiException("This account has no saved credential.")
         val json = when (account.provider) {
             ProviderType.OPENAI -> JSONObject()
                 .put("model", account.model)
                 .put("input", conversationContext)
                 .put("store", false)
+                .put("stream", chatGptPlanOAuth)
             ProviderType.ANTHROPIC -> JSONObject()
                 .put("model", account.model)
                 .put("max_tokens", 1200)
@@ -56,22 +58,22 @@ class ProviderApiClient {
         val builder = when (account.provider) {
             ProviderType.OPENAI -> Request.Builder()
                 .url("https://api.openai.com/v1/responses")
-                .header("Authorization", "Bearer $apiKey")
+                .header("Authorization", "Bearer $credential")
             ProviderType.ANTHROPIC -> Request.Builder()
                 .url("https://api.anthropic.com/v1/messages")
-                .header("x-api-key", apiKey)
+                .header("x-api-key", credential)
                 .header("anthropic-version", "2023-06-01")
             ProviderType.GEMINI -> {
                 val safeModel = URLEncoder.encode(account.model, Charsets.UTF_8.name())
                 Request.Builder()
                     .url("https://generativelanguage.googleapis.com/v1beta/models/$safeModel:generateContent")
-                    .header("x-goog-api-key", apiKey)
+                    .header("x-goog-api-key", credential)
             }
         }
         val request = builder.post(requestBody).build()
         http.newCall(request).execute().use { response ->
-            val raw = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
+                val raw = response.body?.string().orEmpty()
                 val detail = runCatching {
                     val error = JSONObject(raw)
                     error.optJSONObject("error")?.optString("message")
@@ -82,8 +84,41 @@ class ProviderApiClient {
                 val safeDetail = detail.take(240).ifBlank { "Provider returned HTTP ${response.code}." }
                 throw ProviderApiException(safeDetail, response.code, retryable)
             }
-            parseResponse(account.provider, raw)
+            if (account.provider == ProviderType.OPENAI && chatGptPlanOAuth) {
+                parseOpenAiEventStream(response.body?.source())
+            } else {
+                val raw = response.body?.string().orEmpty()
+                parseResponse(account.provider, raw)
+            }
         }
+    }
+
+    private fun parseOpenAiEventStream(source: okio.BufferedSource?): String {
+        if (source == null) throw ProviderApiException("OpenAI stream response was empty.")
+        val output = StringBuilder()
+        var completed = false
+        while (true) {
+            val line = source.readUtf8Line() ?: break
+            if (!line.startsWith("data:")) continue
+            val data = line.removePrefix("data:").trim()
+            if (data.isBlank() || data == "[DONE]") continue
+            val event = runCatching { JSONObject(data) }.getOrNull() ?: continue
+            when (event.optString("type")) {
+                "response.output_text.delta" -> output.append(event.optString("delta"))
+                "response.completed" -> completed = true
+                "response.failed", "response.incomplete", "error" -> {
+                    val detail = event.optJSONObject("response")
+                        ?.optJSONObject("error")
+                        ?.optString("message")
+                        ?: event.optJSONObject("error")?.optString("message")
+                        ?: "OpenAI response stream did not complete."
+                    throw ProviderApiException(detail.take(240))
+                }
+            }
+        }
+        if (!completed) throw ProviderApiException("OpenAI stream ended before response.completed.")
+        if (output.isBlank()) throw ProviderApiException("OpenAI returned no readable text.")
+        return output.toString()
     }
 
     private fun parseResponse(provider: ProviderType, raw: String): String {
