@@ -107,12 +107,14 @@ class ProviderApiClient {
                 "response.output_text.delta" -> output.append(event.optString("delta"))
                 "response.completed" -> completed = true
                 "response.failed", "response.incomplete", "error" -> {
-                    val detail = event.optJSONObject("response")
-                        ?.optJSONObject("error")
-                        ?.optString("message")
-                        ?: event.optJSONObject("error")?.optString("message")
+                    val error = event.optJSONObject("response")?.optJSONObject("error")
+                        ?: event.optJSONObject("error")
+                    val code = error?.optString("code").orEmpty()
+                    val detail = error?.optString("message")
                         ?: "OpenAI response stream did not complete."
-                    throw ProviderApiException(detail.take(240))
+                    val retryable = code == "subscription_sharing_usage_limit_exceeded" ||
+                        code == "subscription_sharing_usage_unavailable"
+                    throw ProviderApiException(detail.take(240), retryable = retryable)
                 }
             }
         }
