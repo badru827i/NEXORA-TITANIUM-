@@ -76,9 +76,7 @@ class WorkMemoryStore(context: Context) : SQLiteOpenHelper(
     }
 
     private fun migrateV1ToV2(db: SQLiteDatabase) {
-        db.beginTransaction()
-        try {
-            createWorkspaceTables(db)
+        createWorkspaceTables(db)
             db.execSQL("ALTER TABLE messages ADD COLUMN conversation_id TEXT NOT NULL DEFAULT 'legacy-default'")
             db.execSQL("ALTER TABLE messages ADD COLUMN provider_id TEXT")
             db.execSQL("ALTER TABLE messages ADD COLUMN account_id TEXT")
@@ -135,10 +133,6 @@ class WorkMemoryStore(context: Context) : SQLiteOpenHelper(
             }
             db.execSQL("CREATE INDEX IF NOT EXISTS idx_messages_project_conversation ON messages(project_id, conversation_id, id)")
             db.execSQL("CREATE INDEX IF NOT EXISTS idx_conversations_project_updated ON conversations(project_id, updated_at DESC)")
-            db.setTransactionSuccessful()
-        } finally {
-            db.endTransaction()
-        }
     }
 
     private fun createWorkspaceTables(db: SQLiteDatabase) {
@@ -351,11 +345,12 @@ class WorkMemoryStore(context: Context) : SQLiteOpenHelper(
         status: String = "complete",
         attachmentJson: String = "[]"
     ) {
-        ensureProjectAndConversation(projectId, conversationId)
+        val resolvedConversationId = resolveConversationId(projectId, conversationId)
+        ensureProjectAndConversation(projectId, resolvedConversationId)
         val now = System.currentTimeMillis()
         val values = ContentValues().apply {
             put("project_id", projectId)
-            put("conversation_id", conversationId)
+            put("conversation_id", resolvedConversationId)
             put("body", body)
             put("from_user", if (fromUser) 1 else 0)
             put("provider_id", providerId)
@@ -368,7 +363,7 @@ class WorkMemoryStore(context: Context) : SQLiteOpenHelper(
         writableDatabase.update(
             "conversations",
             ContentValues().apply { put("updated_at", now) },
-            "id = ?", arrayOf(conversationId)
+            "id = ?", arrayOf(resolvedConversationId)
         )
         writableDatabase.update(
             "projects",
@@ -423,7 +418,8 @@ class WorkMemoryStore(context: Context) : SQLiteOpenHelper(
         filesJson: String = "[]",
         lastMessageId: String? = null
     ) {
-        ensureProjectAndConversation(projectId, conversationId)
+        val resolvedConversationId = resolveConversationId(projectId, conversationId)
+        ensureProjectAndConversation(projectId, resolvedConversationId)
         val now = System.currentTimeMillis()
         val values = ContentValues().apply {
             put("project_id", projectId)
@@ -437,7 +433,7 @@ class WorkMemoryStore(context: Context) : SQLiteOpenHelper(
         writableDatabase.insert("checkpoint_history", null, ContentValues().apply {
             put("id", UUID.randomUUID().toString())
             put("project_id", projectId)
-            put("conversation_id", conversationId)
+            put("conversation_id", resolvedConversationId)
             put("summary", summary)
             put("decisions", decisions)
             put("active_tasks", activeTasks)
@@ -520,8 +516,24 @@ class WorkMemoryStore(context: Context) : SQLiteOpenHelper(
         return result
     }
 
+    private fun resolveConversationId(projectId: String, conversationId: String): String =
+        if (projectId != DEFAULT_PROJECT_ID && conversationId == DEFAULT_CONVERSATION_ID) {
+            "default-$projectId"
+        } else {
+            conversationId
+        }
+
     fun deleteProject(projectId: String) {
-        writableDatabase.delete("projects", "id = ?", arrayOf(projectId))
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            listOf("messages", "checkpoints", "checkpoint_history", "project_files", "routing_events", "conversations")
+                .forEach { table -> db.delete(table, "project_id = ?", arrayOf(projectId)) }
+            db.delete("projects", "id = ?", arrayOf(projectId))
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
     }
 
     fun closeStore() = close()
