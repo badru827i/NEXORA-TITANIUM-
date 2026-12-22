@@ -110,6 +110,7 @@ fun NexoraApp() {
     var accountModel by remember { mutableStateOf("") }
     var providerApiKey by remember { mutableStateOf("") }
     var accountError by remember { mutableStateOf<String?>(null) }
+    var accountNotice by remember { mutableStateOf<String?>(null) }
     var chatGptBusy by remember { mutableStateOf(false) }
 
     fun persistMessage(message: ChatMessage) {
@@ -437,6 +438,7 @@ fun NexoraApp() {
                         Modifier.fillMaxWidth().heightIn(max = 520.dp).verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        accountNotice?.let { Text(it, color = Color(0xFFFFC66D), fontSize = 11.sp) }
                         Text("PROVIDER ACCOUNTS · ${accounts.size}/5", color = Violet, fontWeight = FontWeight.Bold, fontSize = 11.sp)
                         if (accounts.isEmpty()) {
                             Text("No provider account connected yet.", color = Muted, fontSize = 13.sp)
@@ -454,8 +456,21 @@ fun NexoraApp() {
                                         Text("Credential protected by Android Keystore", color = Muted, fontSize = 10.sp)
                                     }
                                     TextButton(onClick = {
-                                        accountStore.remove(account.id)
-                                        accounts.removeAll { it.id == account.id }
+                                        coroutineScope.launch {
+                                            var remoteRevoked = true
+                                            if (account.authMode == ProviderAuthMode.CHATGPT_OAUTH) {
+                                                val sessionJson = accountStore.credential(account.id)
+                                                remoteRevoked = sessionJson != null &&
+                                                    runCatching { chatGptOAuthManager.revoke(sessionJson) }.getOrDefault(false)
+                                            }
+                                            accountStore.remove(account.id)
+                                            accounts.removeAll { it.id == account.id }
+                                            if (!remoteRevoked) {
+                                                accountNotice = "Account removed locally. Remote ChatGPT session revocation could not be confirmed; disconnect NEXORA in ChatGPT settings if needed."
+                                            } else {
+                                                accountNotice = "Provider account disconnected."
+                                            }
+                                        }
                                     }) { Text("Remove", color = Color(0xFFFF7B86)) }
                                 }
                             }
