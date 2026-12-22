@@ -16,7 +16,7 @@ import javax.crypto.spec.GCMParameterSpec
 enum class ProviderType(val title: String, val defaultModel: String) {
     OPENAI("OpenAI", "gpt-4.1-mini"),
     ANTHROPIC("Anthropic", "claude-sonnet-4-5"),
-    GEMINI("Gemini", "gemini-2.5-flash")
+    GEMINI("Gemini", "gemini-3.8-flash")
 }
 
 enum class ProviderAuthMode {
