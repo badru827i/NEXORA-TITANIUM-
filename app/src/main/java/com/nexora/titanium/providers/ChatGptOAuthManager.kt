@@ -183,6 +183,25 @@ class ChatGptOAuthManager(context: Context) {
         )
     }
 
+    suspend fun revoke(sessionJson: String): Boolean = withContext(Dispatchers.IO) {
+        val session = ChatGptSession.fromJson(sessionJson)
+        val discovery = executeJson(
+            Request.Builder()
+                .url("https://auth.openai.com/.well-known/openid-configuration")
+                .get()
+                .build()
+        )
+        val endpoint = discovery.optString("revocation_endpoint")
+        if (endpoint.isBlank()) return@withContext false
+        val body = FormBody.Builder()
+            .add("token", session.refreshToken)
+            .add("token_type_hint", "refresh_token")
+            .add("client_id", session.clientId)
+            .build()
+        val request = Request.Builder().url(endpoint).post(body).build()
+        http.newCall(request).execute().use { it.code == 200 }
+    }
+
     private fun exchangeCode(
         code: String,
         verifier: String,
