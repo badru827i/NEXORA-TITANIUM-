@@ -16,6 +16,26 @@ android {
         versionName = "1.1.0"
     }
 
+    // Pin the debug signing identity explicitly. Do not rely on AGP's
+    // implicit debug keystore discovery, which can differ between CI homes.
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file(
+                System.getenv("NEXORA_DEBUG_KEYSTORE")
+                    ?: "${System.getProperty("user.home")}/.android/debug.keystore"
+            )
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
+    buildTypes {
+        getByName("debug") {
+            signingConfig = signingConfigs.getByName("debug")
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
