@@ -2,7 +2,7 @@ name: Android CI
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "main", "fix/google-oauth-debug-signing" ]
   pull_request:
     branches: [ "main" ]
   workflow_dispatch:
@@ -60,11 +60,55 @@ jobs:
           java-version: '17'
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
+
+      # Keep the debug signing certificate identical to the certificate used
+      # when the OAuth SHA-1 fingerprint was generated.
+      - name: Restore shared debug keystore
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: nexora-titanium-debug-keystore-v1
+
+      - name: Create shared debug keystore if missing
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.android"
+          if [ ! -s "$HOME/.android/debug.keystore" ]; then
+            keytool -genkeypair -noprompt -v \\
+              -keystore "$HOME/.android/debug.keystore" \\
+              -storepass android \\
+              -alias androiddebugkey \\
+              -keypass android \\
+              -dname "CN=Android Debug,O=Android,C=US" \\
+              -keyalg RSA -keysize 2048 -validity 10000
+          fi
+          test -s "$HOME/.android/debug.keystore"
+
       - name: Build debug APK
         run: gradle assembleDebug
-      - name: Upload APK
+
+      - name: Verify APK signing certificate
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          APKSIGNER="$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -type f -name apksigner 2>/dev/null | sort -V | tail -n 1)"
+          test -s "$APK"
+          test -n "$APKSIGNER"
+          "$APKSIGNER" verify --print-certs "$APK" | tee apk-certificate.txt
+          keytool -list -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey > keystore-certificate.txt
+          APK_SHA1="$(sed -n 's/.*SHA-1 digest: //p' apk-certificate.txt | head -n 1 | tr -d ':' | tr '[:lower:]' '[:upper:]')"
+          KEY_SHA1="$(sed -n 's/^[[:space:]]*SHA1: //p' keystore-certificate.txt | head -n 1 | tr -d ':' | tr '[:lower:]' '[:upper:]')"
+          test -n "$APK_SHA1"
+          test "$APK_SHA1" = "$KEY_SHA1"
+
+      - name: Upload APK and signing diagnostics
         uses: actions/upload-artifact@v4
         with:
           name: nexora-titanium-debug
-          path: app/build/outputs/apk/debug/*.apk
+          path: |
+            app/build/outputs/apk/debug/*.apk
+            apk-certificate.txt
+            keystore-certificate.txt
           if-no-files-found: error
