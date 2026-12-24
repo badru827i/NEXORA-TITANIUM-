@@ -97,9 +97,15 @@ jobs:
           "$APKSIGNER" verify --print-certs "$APK" | tee apk-certificate.txt
           keytool -list -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey > keystore-certificate.txt
           APK_SHA1="$(sed -n 's/.*SHA-1 digest: //p' apk-certificate.txt | head -n 1 | tr -d ':' | tr '[:lower:]' '[:upper:]')"
-          KEY_SHA1="$(sed -n 's/^[[:space:]]*SHA1: //p' keystore-certificate.txt | head -n 1 | tr -d ':' | tr '[:lower:]' '[:upper:]')"
+          KEY_SHA1="$(keytool -exportcert -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey | openssl dgst -sha1 | awk '{print toupper($NF)}')"
           test -n "$APK_SHA1"
-          test "$APK_SHA1" = "$KEY_SHA1"
+          test -n "$KEY_SHA1"
+          echo "APK certificate SHA-1: $APK_SHA1"
+          echo "Keystore certificate SHA-1: $KEY_SHA1"
+          if [ "$APK_SHA1" != "$KEY_SHA1" ]; then
+            echo "::error::APK signing certificate does not match the configured debug keystore."
+            exit 1
+          fi
           echo "## NEXORA debug signing identity" >> "$GITHUB_STEP_SUMMARY"
           echo "- Application ID: com.nexora.titanium" >> "$GITHUB_STEP_SUMMARY"
           echo "- APK SHA-1: $APK_SHA1" >> "$GITHUB_STEP_SUMMARY"
