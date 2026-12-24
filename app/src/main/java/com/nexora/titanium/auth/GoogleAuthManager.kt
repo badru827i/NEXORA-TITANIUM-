@@ -8,11 +8,15 @@ import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 
+/**
+ * Google sign-in is used only to identify the NEXORA app user.
+ * It does not grant access to ChatGPT, Gemini, or Claude accounts.
+ */
 class GoogleAuthManager(context: Context) {
     private val appContext = context.applicationContext
     private val credentialManager = CredentialManager.create(appContext)
 
-    suspend fun signIn(context: Context): UserSession {
+    suspend fun signIn(activityContext: Context): UserSession {
         val clientId = appContext.getString(
             com.nexora.titanium.R.string.google_server_client_id
         ).trim()
@@ -22,10 +26,9 @@ class GoogleAuthManager(context: Context) {
                 !clientId.startsWith("YOUR_") &&
                 clientId.endsWith(".apps.googleusercontent.com")
         ) {
-            "Google Web Client ID is missing or malformed in res/values/strings.xml."
+            "Google OAuth configuration error: Web application Client ID is missing or malformed."
         }
 
-        // First try the normal account/authorized-account chooser.
         val accountOption = GetGoogleIdOption.Builder()
             .setFilterByAuthorizedAccounts(false)
             .setServerClientId(clientId)
@@ -36,30 +39,47 @@ class GoogleAuthManager(context: Context) {
             .addCredentialOption(accountOption)
             .build()
 
-        val result = try {
+        val credentialResult = try {
             credentialManager.getCredential(
-                context = context,
+                context = activityContext,
                 request = accountRequest
             )
-        } catch (noCredential: NoCredentialException) {
-            // Google recommends this explicit button flow when the first
-            // credential request cannot find an eligible credential.
+        } catch (_: NoCredentialException) {
+            // Explicit Google button flow is the supported fallback when no
+            // eligible credential is returned by the account option.
             val signInOption = GetSignInWithGoogleOption.Builder(clientId).build()
             val signInRequest = GetCredentialRequest.Builder()
                 .addCredentialOption(signInOption)
                 .build()
 
             credentialManager.getCredential(
-                context = context,
+                context = activityContext,
                 request = signInRequest
             )
         }
 
-        val credential = GoogleIdTokenCredential.createFrom(result.credential.data)
+        val credential = credentialResult.credential
+        require(credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+            "Google returned an unsupported credential type: ${credential.type}. Please retry Google sign-in."
+        }
+
+        val googleCredential = try {
+            GoogleIdTokenCredential.createFrom(credential.data)
+        } catch (error: Exception) {
+            throw IllegalStateException(
+                "Google returned an invalid ID token credential. Check the Web Client ID and OAuth configuration.",
+                error
+            )
+        }
+
+        require(googleCredential.idToken.isNotBlank()) {
+            "Google sign-in returned an empty ID token. Check the OAuth client configuration."
+        }
+
         return UserSession(
-            displayName = credential.displayName,
-            email = credential.id,
-            idToken = credential.idToken
+            displayName = googleCredential.displayName,
+            email = googleCredential.id,
+            idToken = googleCredential.idToken
         )
     }
 
