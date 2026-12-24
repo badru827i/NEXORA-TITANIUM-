@@ -14,13 +14,11 @@ jobs:
   validate-prototype:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-      - name: Set up Node
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Validate HTML structure and embedded JavaScript
+      - name: Validate HTML and JavaScript
         shell: bash
         run: |
           set -euo pipefail
@@ -28,25 +26,21 @@ jobs:
           from html.parser import HTMLParser
           from pathlib import Path
           import re
-
-          path = Path("docs/prototype/index.html")
-          html = path.read_text(encoding="utf-8")
-
+          html = Path("docs/prototype/index.html").read_text(encoding="utf-8")
           class Audit(HTMLParser):
               def __init__(self):
                   super().__init__()
                   self.ids = []
               def handle_starttag(self, tag, attrs):
-                  attrs = dict(attrs)
-                  if "id" in attrs:
-                      self.ids.append(attrs["id"])
-
+                  value = dict(attrs).get("id")
+                  if value:
+                      self.ids.append(value)
           audit = Audit()
           audit.feed(html)
-          duplicates = sorted({item for item in audit.ids if audit.ids.count(item) > 1})
+          duplicates = sorted({x for x in audit.ids if audit.ids.count(x) > 1})
           if duplicates:
               raise SystemExit(f"Duplicate HTML IDs: {duplicates}")
-          scripts = re.findall(r"<script(?:\\s[^>]*)?>(.*?)</script>", html, re.S | re.I)
+          scripts = re.findall(r"<script(?:\s[^>]*)?>(.*?)</script>", html, re.S | re.I)
           if not scripts:
               raise SystemExit("No inline prototype script found")
           Path("/tmp/nexora-prototype.js").write_text("\n;\n".join(scripts), encoding="utf-8")
@@ -58,18 +52,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v4
 
-      # This cache key is deliberately shared with signing-fingerprints.yml.
-      # The first run creates the debug key; later runs restore that exact key.
       - name: Restore shared debug keystore
         uses: actions/cache@v4
         with:
@@ -82,12 +71,12 @@ jobs:
           set -euo pipefail
           mkdir -p "$HOME/.android"
           if [ ! -s "$HOME/.android/debug.keystore" ]; then
-            keytool -genkeypair -noprompt -v \\
-              -keystore "$HOME/.android/debug.keystore" \\
-              -storepass android \\
-              -alias androiddebugkey \\
-              -keypass android \\
-              -dname "CN=Android Debug,O=Android,C=US" \\
+            keytool -genkeypair -noprompt -v \
+              -keystore "$HOME/.android/debug.keystore" \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -dname "CN=Android Debug,O=Android,C=US" \
               -keyalg RSA -keysize 2048 -validity 10000
           fi
           test -s "$HOME/.android/debug.keystore"
@@ -101,7 +90,9 @@ jobs:
           set -euo pipefail
           APK="app/build/outputs/apk/debug/app-debug.apk"
           test -s "$APK"
-          APKSIGNER="$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -type f -name apksigner 2>/dev/null | sort -V | tail -n 1)"
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          test -n "$SDK_ROOT"
+          APKSIGNER="$(find "$SDK_ROOT/build-tools" -type f -name apksigner 2>/dev/null | sort -V | tail -n 1)"
           test -n "$APKSIGNER"
           "$APKSIGNER" verify --print-certs "$APK" | tee apk-certificate.txt
           keytool -list -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey > keystore-certificate.txt
