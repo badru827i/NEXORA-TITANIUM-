@@ -51,6 +51,8 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      NEXORA_DEBUG_KEYSTORE: ${{ github.workspace }}/.ci/debug.keystore
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -62,24 +64,24 @@ jobs:
       - name: Restore shared debug keystore
         uses: actions/cache@v4
         with:
-          path: ~/.android/debug.keystore
+          path: .ci/debug.keystore
           key: nexora-titanium-debug-keystore-v1
 
       - name: Create shared debug keystore if missing
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p "$HOME/.android"
-          if [ ! -s "$HOME/.android/debug.keystore" ]; then
+          mkdir -p "$GITHUB_WORKSPACE/.ci"
+          if [ ! -s "$NEXORA_DEBUG_KEYSTORE" ]; then
             keytool -genkeypair -noprompt -v \
-              -keystore "$HOME/.android/debug.keystore" \
+              -keystore "$NEXORA_DEBUG_KEYSTORE" \
               -storepass android \
               -alias androiddebugkey \
               -keypass android \
               -dname "CN=Android Debug,O=Android,C=US" \
               -keyalg RSA -keysize 2048 -validity 10000
           fi
-          test -s "$HOME/.android/debug.keystore"
+          test -s "$NEXORA_DEBUG_KEYSTORE"
 
       - name: Build debug APK
         run: gradle :app:assembleDebug --console=plain
@@ -95,9 +97,9 @@ jobs:
           APKSIGNER="$(find "$SDK_ROOT/build-tools" -type f -name apksigner 2>/dev/null | sort -V | tail -n 1)"
           test -n "$APKSIGNER"
           "$APKSIGNER" verify --print-certs "$APK" | tee apk-certificate.txt
-          keytool -list -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey > keystore-certificate.txt
+          keytool -list -v -keystore "$NEXORA_DEBUG_KEYSTORE" -storepass android -alias androiddebugkey > keystore-certificate.txt
           APK_SHA1="$(sed -n 's/.*SHA-1 digest: //p' apk-certificate.txt | head -n 1 | tr -d ':' | tr '[:lower:]' '[:upper:]')"
-          KEY_SHA1="$(keytool -exportcert -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey | openssl dgst -sha1 | awk '{print toupper($NF)}')"
+          KEY_SHA1="$(keytool -exportcert -keystore "$NEXORA_DEBUG_KEYSTORE" -storepass android -alias androiddebugkey | openssl dgst -sha1 | awk '{print toupper($NF)}')"
           test -n "$APK_SHA1"
           test -n "$KEY_SHA1"
           echo "APK certificate SHA-1: $APK_SHA1"
